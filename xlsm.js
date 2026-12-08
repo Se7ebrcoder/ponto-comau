@@ -320,7 +320,9 @@ class Planilha {
     const f = c && (c.corpo.match(/<f[^>]*\/>|<f[^>]*>[\s\S]*?<\/f>/) || [])[0];
     if (!f) throw new ErroPlanilha(`Modelo da planilha inválido: fórmula em ${ref} não encontrada.`);
     const tipo = typeof v !== "string" ? null : v.startsWith("#") ? "e" : "str";
-    this._gravar(ref, c.attrs, tipo, `${f}<v>${typeof v === "string" ? escXml(v) : v}</v>`);
+    // Texto com espaço no começo ou no fim precisa de xml:space="preserve", senão o Excel corta o espaço.
+    const abre = typeof v === "string" && /^\s|\s$/.test(v) ? '<v xml:space="preserve">' : "<v>";
+    this._gravar(ref, c.attrs, tipo, `${f}${abre}${typeof v === "string" ? escXml(v) : v}</v>`);
   }
 
   /** Troca a fórmula de uma célula (sem compartilhamento) e grava o valor calculado. */
@@ -488,6 +490,12 @@ export async function gerarPlanilha(JSZip, modelo, dados) {
     const f = ws.formula(`N${lin}`);
     const m = f && f.match(/^SUMIF\(\$I\$12:I(\d+),M(\d+),\$G\$12:G(\d+)\)\*24\*E44$/);
     if (!m) continue;
+    // M<r> = B<legenda>: o valor guardado é o antigo; um centro gravado agora na legenda tem que valer aqui também.
+    const fm = (ws.formulaResolvida(`M${m[2]}`) || "").match(/^\$?B\$?(\d+)$/);
+    if (fm) {
+      const b = ws.atual(`B${fm[1]}`, sst);
+      ws.calculado(`M${m[2]}`, b === null || b === "" ? 0 : b);
+    }
     const crit = ws.atual(`M${m[2]}`, sst);
     let s = 0;
     for (let l = PRIMEIRA_LINHA; l <= Number(m[1]); l++) {
