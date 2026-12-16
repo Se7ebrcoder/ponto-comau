@@ -883,7 +883,7 @@ function telaAjustes() {
       <button class="link" data-acao="restaurar">Restaurar</button>
     </div>
     <p class="dica" style="margin:10px 0 0">${dicaBackup()} Ele contém seus dados e modelos: guarde em local privado.</p>
-    <p class="estado" style="text-align:center;margin-top:28px">Ponto Automisa · ${Object.keys(dados.registros).length} dias registrados</p>`;
+    <p class="estado" style="text-align:center;margin-top:28px">Ponto Automisa${versaoApp ? ` · versão ${versaoApp}` : ""} · ${Object.keys(dados.registros).length} dias registrados</p>`;
 }
 
 // ---------- Centros de custo (COMAU) e commessas (GME) adicionados à mão ----------
@@ -1242,6 +1242,8 @@ document.addEventListener("click", (e) => {
     "backup-adiar": () => { backupAdiadoAte = Date.now() + ADIAMENTO_BACKUP; atualizarFaixaBackup(); },
     "backup-lembrete": () => { if (precisaGuia()) guiaBackup(); else fazerBackup(); },
     "lembrete-backup": () => definirLembreteBackup(!dados.config.lembreteBackup),
+    "atualizar-app": atualizarAgora,
+    "como-fechar": comoFecharApp,
   };
   if (acoes[alvo.dataset.acao]) { e.preventDefault(); acoes[alvo.dataset.acao](); }
 });
@@ -1276,32 +1278,85 @@ $("#dialogo").addEventListener("click", (e) => { if (e.target.id === "dialogo") 
 // Ao voltar para o app (ex.: no dia seguinte), recarrega o formulário se nada foi digitado.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
-  if (aplicarAtualizacao()) return;
   if (ui.aba === "registrar" && !form.alterado) navegar("registrar");
   atualizarFaixaBackup();
 });
 
 // ---------- Atualização do app ----------
-// O iPhone costuma só retomar o app aberto. Ao voltar para ele, procura versão nova;
-// quando ela fica pronta, recarrega, mas nunca no meio de um ponto sendo digitado.
-let atualizacaoPronta = false;
-function aplicarAtualizacao() {
-  if (!atualizacaoPronta || form.alterado || $("#dialogo").open || document.hidden) return false;
-  atualizacaoPronta = false;
+// O iPhone costuma só retomar o app aberto. Ao voltar para ele (e a cada 30 min aberto), procura versão nova.
+// Quando ela já foi baixada, aparece uma faixa no topo: "Atualizar agora" recarrega o app na versão nova.
+// Se mesmo assim não atualizar, "Como fechar o app" ensina a fechar e abrir de novo, passo a passo.
+const CHAVE_ATUALIZANDO = "ponto-comau.atualizando";
+let versaoApp = "";
+
+function numeroVersao(v) { return String(v || "").replace(/^ponto-v/, ""); }
+
+function perguntarVersao() {
+  navigator.serviceWorker?.controller?.postMessage("versao");
+}
+
+function mostrarFaixaVersao() {
+  const faixa = $("#faixa-versao");
+  faixa.hidden = false;
+  faixa.innerHTML = `<div class="pilha-v">
+      <span class="lbl-forte">Nova versão do app disponível</span>
+      <span class="dica">Toque em <b>Atualizar agora</b>. Leva poucos segundos e seus pontos continuam salvos.</span>
+    </div>
+    <div class="faixa-botoes">
+      <button class="link mudo" data-acao="como-fechar">Não atualizou?</button>
+      <button class="primario" data-acao="atualizar-app">Atualizar agora</button>
+    </div>`;
+}
+
+function atualizarAgora() {
+  if (form.alterado && !confirm("Há um ponto sendo digitado que ainda não foi salvo. Se atualizar agora, ele será descartado.\n\nToque em Cancelar para salvar antes, ou em OK para atualizar.")) return;
+  try { localStorage.setItem(CHAVE_ATUALIZANDO, String(Date.now())); } catch { /* segue sem o aviso de confirmação */ }
   location.reload();
-  return true;
+}
+
+// Passo a passo para fechar o app por completo e abrir de novo (quando o botão não basta).
+function comoFecharApp() {
+  const passos = ehAndroid
+    ? `<li>Toque no botão de <b>apps recentes</b> (o quadrado ou as três linhas na parte de baixo da tela). Se não houver botões, deslize o dedo de baixo para cima e segure um instante.</li>
+        <li>Encontre o <b>Ponto Automisa</b> e arraste-o para cima, até sumir.</li>
+        <li>Volte para a tela inicial e abra o app de novo pelo ícone.</li>`
+    : `<li>Deslize o dedo da parte de baixo da tela para cima e pare no meio da tela. Aparecem os apps abertos. Em iPhone com botão Início, aperte o botão duas vezes.</li>
+        <li>Encontre o <b>Ponto Automisa</b> e arraste-o para cima, até sumir.</li>
+        <li>Abra o app de novo pelo ícone na tela de início.</li>`;
+  abrirDialogo(`<div class="folha">
+      <h2>Como abrir a versão nova</h2>
+      <p class="sub-folha">Se o aviso continuar aparecendo depois de tocar em Atualizar agora, feche o app por completo:</p>
+      <ol class="passos">${passos}</ol>
+      <p class="dica" style="margin:0 0 16px">Seus pontos, modelos e ajustes ficam guardados no aparelho e não se perdem.</p>
+      <div class="pilha">
+        <button class="primario" data-acao="atualizar-app">Tentar Atualizar agora</button>
+        <button class="secundario" data-acao="fechar">Fechar</button>
+      </div>
+    </div>`);
 }
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
-  // Na primeira instalação a página já é a versão atual: só as trocas seguintes pedem recarregar.
+  // Na primeira instalação a página já é a versão atual: só as trocas seguintes são versão nova.
   let ignorarProxima = !navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
+    perguntarVersao();
     if (ignorarProxima) { ignorarProxima = false; return; }
-    atualizacaoPronta = true;
-    aplicarAtualizacao();
+    mostrarFaixaVersao();
   });
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (!e.data?.versao) return;
+    versaoApp = numeroVersao(e.data.versao);
+    if (ui.aba === "ajustes" && !$("#dialogo").open) render();
+  });
+  perguntarVersao();
+  // Logo depois de tocar em Atualizar agora: confirma que deu certo.
+  let atualizando = 0;
+  try { atualizando = Number(localStorage.getItem(CHAVE_ATUALIZANDO)) || 0; localStorage.removeItem(CHAVE_ATUALIZANDO); } catch { /* sem armazenamento */ }
+  if (Date.now() - atualizando < 120000) setTimeout(() => avisar("App atualizado para a versão nova"), 400);
   navigator.serviceWorker.register("sw.js").then((registro) => {
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) registro?.update?.().catch(() => {}); });
+    const procurar = () => { if (!document.hidden) registro?.update?.().catch(() => {}); };
+    document.addEventListener("visibilitychange", procurar);
+    setInterval(procurar, 30 * 60 * 1000);
   }).catch(() => { /* app funciona sem offline */ });
 }
 

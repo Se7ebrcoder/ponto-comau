@@ -193,6 +193,11 @@ dialog[open] { animation: subir .22s ease-out; }
 .faixa-botoes { display: flex; justify-content: flex-end; align-items: center; gap: 14px; }
 .faixa-botoes .link { font-size: 14px; }
 
+/* ---------- Aviso de versão nova ---------- */
+.faixa-versao { border: 2px solid var(--primaria); padding-bottom: 8px; }
+.faixa-versao .faixa-botoes { margin-top: 8px; }
+.faixa-versao .primario { flex: none; height: 40px; padding: 0 16px; font-size: 15px; }
+
 /* ---------- Aviso rápido ---------- */
 #aviso { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 150px); transform: translate(-50%, 8px);
   padding: 12px 18px; border-radius: 14px; background: var(--aviso-bg); color: var(--aviso-fg); font-size: 14px; font-weight: 700;
