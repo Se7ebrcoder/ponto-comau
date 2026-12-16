@@ -239,11 +239,30 @@ const formDe = (r) => ({
 });
 function navegar(aba, { manterForm = false } = {}) {
   ui.aba = aba;
-  if (aba === "registrar" && !manterForm) form = formNovo();
   document.querySelectorAll(".abas button").forEach((b) =>
     b.dataset.aba === aba ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
-  render();
+  if (aba === "registrar" && !manterForm) {
+    // Já estava com o ponto de hoje aberto (ex.: voltou para o app): recarrega sem repetir o aviso.
+    const jaAberto = form?.doCalendario && form.original === chaveData(new Date());
+    abrirHoje({ avisarAbertura: !jaAberto, outrosClientes: true });
+  } else render();
   $("#conteudo").scrollTop = 0;
+}
+
+// Tela Registrar no dia de hoje: se hoje já tem ponto salvo, ele abre preenchido para editar.
+// Com outrosClientes, um ponto de hoje só de outro cliente troca para o layout dele (com aviso).
+function abrirHoje({ avisarAbertura = false, outrosClientes = false } = {}) {
+  form = formNovo();
+  render();
+  const hoje = form.data;
+  const meu = dados.registros[chaveRegistro(hoje, ui.cliente)];
+  if (meu) {
+    form = { ...formDe(meu), doCalendario: true };
+    render();
+    if (avisarAbertura) avisar(meu.fim || meu.periodos ? "Ponto de hoje aberto para editar" : `Ponto de hoje em aberto: início às ${meu.inicio}`);
+    return;
+  }
+  if (outrosClientes && CLIENTES.some((c) => c !== ui.cliente && dados.registros[chaveRegistro(hoje, c)])) escolherData(hoje);
 }
 
 function render() {
@@ -277,8 +296,7 @@ function trocarCliente(cliente) {
   ui.cliente = cliente;
   dados.config.cliente = cliente;
   salvar();
-  form = formNovo();
-  render();
+  abrirHoje();
 }
 
 // ---------- Tela: Registrar ----------
@@ -512,9 +530,8 @@ function salvarRegistro() {
   const editando = form.original && !form.doCalendario;
   avisar(fim ? `${curta(data)} salvo · ${fmtHM(minutosTrabalhados(registro))} h` : `Início salvo às ${inicio}`);
   pedirPersistencia();
-  // O ponto salvo fica em Registros; a tela volta zerada para o próximo.
-  form = formNovo();
-  if (editando) navegar("registros"); else render();
+  // O ponto salvo fica em Registros; a tela volta para hoje (preenchida se hoje já tem ponto).
+  if (editando) { form = formNovo(); navegar("registros"); } else abrirHoje();
 }
 
 function excluirRegistro() {
