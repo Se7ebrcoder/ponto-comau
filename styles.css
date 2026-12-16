@@ -181,6 +181,7 @@ dialog[open] { animation: subir .22s ease-out; }
 .folha .primario, .folha .secundario { width: 100%; display: block; }
 .icone-resultado { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; margin-bottom: 12px; }
 .icone-resultado.ok { color: var(--dinheiro); background: color-mix(in srgb, var(--dinheiro) 14%, transparent); }
+.icone-resultado.info { color: var(--destaque); background: color-mix(in srgb, var(--destaque) 14%, transparent); }
 .icone-resultado.falha { color: var(--perigo); background: var(--perigo-bg); }
 .icone-resultado svg { width: 26px; height: 26px; stroke-width: 2.4; }
 

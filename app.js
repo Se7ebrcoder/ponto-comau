@@ -388,7 +388,7 @@ function validar(v) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v.data)) return "Informe a data.";
   const erroHorarios = modeloNGC() ? validarPeriodos(v.periodos) : validarTurno(v);
   if (erroHorarios) return erroHorarios;
-  if (dados.registros[chaveRegistro(v.data, ui.cliente)] && v.data !== v.original) return `Já existe um registro em ${curta(v.data)}. Para alterá-lo, toque nele em Registros.`;
+  if (dados.registros[chaveRegistro(v.data, ui.cliente)] && v.data !== v.original) return `Já existe um registro em ${curta(v.data)}. Para alterá-lo, escolha esse dia de novo no calendário ou toque nele em Registros.`;
   const conflito = pontoSobreposto(v);
   if (conflito) return `Este horário se sobrepõe ao ponto da ${NOME_CLIENTE[conflito.cliente]} de ${curta(conflito.data)} (${conflito.inicio}–${conflito.fim}).`;
   return "";
@@ -453,6 +453,52 @@ function validarAlmoco({ inicio, fim, almocoSaida: saida, almocoVolta: volta }) 
   return "";
 }
 
+// Ao escolher um dia no calendário: se já há ponto salvo nele, abre para editar; se o ponto é de outro
+// cliente, avisa e troca para o layout desse cliente. Sem ponto, os campos ficam em branco para um ponto novo.
+function escolherData(data) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) { atualizarCalculo(); return; }
+  lerFormulario();
+  const doDia = (c) => dados.registros[chaveRegistro(data, c)];
+  const outros = CLIENTES.filter((c) => c !== ui.cliente && doDia(c));
+  const cliente = doDia(ui.cliente) ? ui.cliente : outros[0];
+  const digitou = !form.original && form.alterado && temHorarioDigitado(form);
+  if (!cliente) {
+    // Dia sem ponto: ponto novo. O que já foi digitado num ponto novo continua; um ponto aberto para edição sai.
+    if (form.original) { form = formNovo(data); render(); } else atualizarCalculo();
+    return;
+  }
+  if (digitou && !confirm(`O dia ${curta(data)} já tem ponto salvo${cliente !== ui.cliente ? ` da ${NOME_CLIENTE[cliente]}` : ""}. Abrir esse ponto para editar?\n\nOs horários que você digitou agora serão descartados.`)) {
+    // Fica com o que foi digitado, na data escolhida (ao salvar, o app avisa que o dia já tem ponto).
+    atualizarCalculo();
+    return;
+  }
+  const anterior = ui.cliente, trocou = cliente !== anterior;
+  if (trocou) { ui.cliente = cliente; dados.config.cliente = cliente; salvar(); }
+  form = { ...formDe(doDia(cliente)), doCalendario: true };
+  render();
+  const tambem = CLIENTES.filter((c) => c !== cliente && doDia(c)).map((c) => NOME_CLIENTE[c]);
+  if (trocou) {
+    // Quem trabalha para dois clientes no mesmo dia pode voltar e lançar o ponto do cliente que estava escolhido.
+    const outrosTambem = tambem.filter((n) => n !== NOME_CLIENTE[anterior]);
+    abrirDialogo(`<div class="folha">
+        <div class="icone-resultado info"><svg viewBox="0 0 24 24"><path d="M12 11v6M12 7.5h.01"/></svg></div>
+        <h2>Ponto da ${NOME_CLIENTE[cliente]}</h2>
+        <p class="sub-folha" style="color:var(--texto)">O dia ${curta(data)} já tem ponto da ${NOME_CLIENTE[cliente]}. O app mudou para o layout da ${NOME_CLIENTE[cliente]} e abriu esse ponto para você editar.${outrosTambem.length ? ` Este dia também tem ponto da ${outrosTambem.join(" e da ")}.` : ""}</p>
+        <div class="pilha">
+          <button class="primario" data-acao="fechar">Entendi</button>
+          <button class="secundario" data-acao="novo-no-dia" data-cliente="${anterior}" data-data="${data}">Lançar novo ponto da ${NOME_CLIENTE[anterior]} neste dia</button>
+        </div>
+      </div>`);
+  } else {
+    avisar(`Ponto de ${curta(data)} aberto para editar`);
+    if (tambem.length) mostrarInfo("Outro cliente no mesmo dia", `O dia ${curta(data)} também tem ponto da ${tambem.join(" e da ")}. Para vê-lo, escolha o cliente no topo e a data de novo.`);
+  }
+}
+
+function temHorarioDigitado(f) {
+  return [f.inicio, f.fim, f.almocoSaida, f.almocoVolta, ...(f.periodos || []).flat()].some(Boolean);
+}
+
 function salvarRegistro() {
   lerFormulario();
   const erro = validar(form);
@@ -463,7 +509,7 @@ function salvarRegistro() {
   const registro = { data, cliente: ui.cliente, inicio, fim, jantar, almocoSaida, almocoVolta, obs, ...extra };
   dados.registros[chaveRegistro(data, ui.cliente)] = registro;
   if (!salvar()) return;
-  const editando = form.original;
+  const editando = form.original && !form.doCalendario;
   avisar(fim ? `${curta(data)} salvo · ${fmtHM(minutosTrabalhados(registro))} h` : `Início salvo às ${inicio}`);
   pedirPersistencia();
   // O ponto salvo fica em Registros; a tela volta zerada para o próximo.
@@ -1193,6 +1239,16 @@ function mostrarErro(titulo, mensagem) {
     </div>`);
 }
 
+// Aviso informativo (não é erro): mesmo formato, com ícone de informação.
+function mostrarInfo(titulo, mensagem) {
+  abrirDialogo(`<div class="folha">
+      <div class="icone-resultado info"><svg viewBox="0 0 24 24"><path d="M12 11v6M12 7.5h.01"/></svg></div>
+      <h2>${esc(titulo)}</h2>
+      <p class="sub-folha" style="color:var(--texto)">${esc(mensagem)}</p>
+      <button class="primario" data-acao="fechar">Entendi</button>
+    </div>`);
+}
+
 const mensagemDe = (e) => e instanceof ErroPlanilha ? e.message : `Erro inesperado: ${e.message || e}`;
 
 let avisoTimer;
@@ -1243,6 +1299,13 @@ document.addEventListener("click", (e) => {
     "backup-lembrete": () => { if (precisaGuia()) guiaBackup(); else fazerBackup(); },
     "lembrete-backup": () => definirLembreteBackup(!dados.config.lembreteBackup),
     "atualizar-app": atualizarAgora,
+    "novo-no-dia": () => {
+      const { cliente, data } = alvo.dataset;
+      ui.cliente = cliente; dados.config.cliente = cliente; salvar();
+      form = formNovo(data);
+      fecharDialogo(); render();
+      avisar(`Novo ponto da ${NOME_CLIENTE[cliente]} em ${curta(data)}`);
+    },
     "como-fechar": comoFecharApp,
   };
   if (acoes[alvo.dataset.acao]) { e.preventDefault(); acoes[alvo.dataset.acao](); }
@@ -1270,6 +1333,7 @@ document.addEventListener("change", (e) => {
   // Padrões de Ajustes: salvam sozinhos ao escolher (sem botão Salvar).
   if (e.target.id === "a-centro" || e.target.id === "a-commessa") { if (salvarAjustes()) avisar("Padrão salvo"); return; }
   if (ui.aba !== "registrar") return;
+  if (e.target.id === "f-data") return escolherData(e.target.value);
   if (e.target.classList?.contains("hora")) completarHora(e.target);
   if (e.target.id?.startsWith("f-")) { form.alterado = true; atualizarCalculo(); }
 });
