@@ -1441,6 +1441,13 @@ if ("serviceWorker" in navigator && location.protocol !== "file:") {
   }).catch(() => { /* app funciona sem offline */ });
 }
 
+// Fora do endereço oficial (site de teste no computador), mostra a etiqueta TESTE para não confundir com o app de verdade.
+if (!/github\.io$/.test(location.hostname)) {
+  const etiqueta = document.createElement("div");
+  etiqueta.className = "etiqueta-teste";
+  etiqueta.textContent = "VERSÃO DE TESTE";
+  document.body.appendChild(etiqueta);
+}
 aplicarTema();
 navegar("registrar");
 completarModelos().then(() => { if (!form.alterado && ui.aba === "registrar") navegar("registrar"); });
