@@ -347,11 +347,14 @@ function acharRotulo(pl, cel, maxCol, lin1, re, exato = false) {
   return null;
 }
 
+// Opções da lista e de onde vêm (origem), para o gerador gravar itens novos num espaço livre:
+// faixa da validação (ex.: legenda B47:B63) ou tabela com o mesmo nome (ex.: COMESSAS, com a descrição ao lado).
 function opcoesDaLista(ls, pl, cel, lin1, linFim) {
   const v = ls.validacao;
   if (v.startsWith('"')) return v.replace(/^"|"$/g, "").split(",").map((s) => s.trim()).filter(Boolean);
   const r = v.replace(/\$/g, "").match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/);
   if (r) {
+    ls.origem = { col: r[1], l1: Number(r[2]), l2: Number(r[4]) };
     const out = [];
     for (let l = Number(r[2]); l <= Number(r[4]); l++) {
       const t = cel(colNum(r[1]), l)?.v;
@@ -365,12 +368,23 @@ function opcoesDaLista(ls, pl, cel, lin1, linFim) {
     if (typeof x.v !== "string" || (x.lin >= lin1 && x.lin <= linFim && x.col === ls.col)) continue;
     const t = sem(x.v).replace(/s$/, "").replace(/mm/, "m");
     if (t !== alvo) continue;
-    const out = [];
+    const out = [], descricoes = {};
+    let ultima = x.lin;
     for (let l = x.lin + 1; l <= x.lin + 60; l++) {
       const y = cel(x.c, l);
-      if (y && y.v !== null && String(y.v).trim()) out.push(String(y.v).trim());
+      if (y && y.v !== null && String(y.v).trim()) {
+        const cod = String(y.v).trim();
+        out.push(cod);
+        const d = cel(x.c + 1, l)?.v;
+        if (d !== null && d !== undefined && String(d).trim()) descricoes[cod] = String(d).trim();
+        ultima = l;
+      }
     }
-    if (out.length) return out;
+    if (out.length) {
+      ls.origem = { col: x.col, l1: x.lin + 1, l2: x.lin + 60, descricao: colLetra(x.c + 1), ultima };
+      ls.descricoes = descricoes;
+      return out;
+    }
   }
   return [];
 }
