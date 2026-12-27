@@ -144,7 +144,7 @@ export function analisar(pl) {
   // 2. Cabeçalho de cada coluna: os textos das linhas logo acima do bloco (mesclagens valem para todas as colunas cobertas).
   //    Sobe a partir da linha acima do primeiro dia: pula até 2 linhas vazias antes do primeiro texto
   //    e para na primeira vazia depois dele (assim não pega dados do topo, como o nome da empresa).
-  const cabecalho = {};
+  const cabecalho = {}, baixo = {};
   const textoEm = (c, l) => {
     const t = texto(cel(c, l));
     if (t) return t;
@@ -158,6 +158,7 @@ export function analisar(pl) {
       const t = textoEm(c, l);
       if (!t) { if (partesTxt.length || ++vazias > 2) break; continue; }
       if (!partesTxt.includes(t)) partesTxt.unshift(t);
+      baixo[c] ??= t;
     }
     cabecalho[c] = partesTxt.join(" / ");
   }
@@ -211,7 +212,7 @@ export function analisar(pl) {
     if (tipo === "virada") colVirada = c;
     else if (tipo === "pausa") colPausa = c;
     else if (tipo === "obs") colObs ??= c;
-    else if (tipo === "lista") listas.push({ col: colLetra(c), rotulo: rotuloLista(cabecalho[c]), validacao: dv?.lista || "" });
+    else if (tipo === "lista") listas.push({ col: colLetra(c), rotulo: rotuloLista(cabecalho[c], baixo[c]), validacao: dv?.lista || "" });
     else if (tipo === "saida") saidas.push(c);
     else if (tipo === "entrada") entradas.push(c);
   }
@@ -240,6 +241,9 @@ export function analisar(pl) {
   const mes = acharMes(pl, primeiro, cel, maxCol, lin1);
   // 7. Funcionário: rótulo "Nome"/"Funcionário"/"Colaborador" com o valor ao lado (ou embaixo).
   const funcionario = acharRotulo(pl, cel, maxCol, lin1, /funcionario|colaborador/) || acharRotulo(pl, cel, maxCol, lin1, /\bnome\b/);
+  // Cliente final e local (ex.: "Cliente :" / "Local :" no topo), para o cabeçalho do comprovante.
+  const clienteFinal = acharRotulo(pl, cel, maxCol, lin1, /^cliente\s*:?$/);
+  const local = acharRotulo(pl, cel, maxCol, lin1, /^local\s*:?$/);
 
   // 8. Opções de cada lista: da validação (lista escrita ou intervalo da planilha) ou de uma tabela com o mesmo nome.
   for (const ls of listas) {
@@ -269,6 +273,8 @@ export function analisar(pl) {
     total,
     mes,
     funcionario,
+    clienteFinal,
+    local,
     primeiraData: { ref: `${colLetra(colData)}${lin1}`, formula: typeof primeiro?.f === "string" ? primeiro.f : null, valor: primeiro?.v ?? null },
     cabecalhos: Object.fromEntries(Object.entries(cabecalho).filter(([, t]) => t).map(([c, t]) => [colLetra(Number(c)), t])),
   };
@@ -306,10 +312,11 @@ export function sinaisDaFormula(f) {
 }
 
 const curto = (t) => String(t || "").replace(/\s+/g, " ").trim();
-function rotuloLista(t) {
-  // Cabeçalho quebrado em pedaços curtos ("Centro / de / Custo") vira uma frase; senão, o último nível.
-  const p = curto(t).split(" / ");
-  const s = p.every((x) => x.length <= 12) ? p.join(" ") : p.at(-1);
+function rotuloLista(t, perto) {
+  // Cabeçalho em pedaços curtos ("Centro / de / Custo") vira uma frase; senão, o texto da célula mais perto
+  // dos dias ("Centro de Custo / Projeto"), ou só o fim dele se for longo.
+  const p = curto(t).split(" / "), q = curto(perto || t);
+  const s = p.every((x) => x.length <= 12) ? p.join(" ") : q.length <= 28 ? q : q.split(" / ").at(-1);
   return s.length > 40 ? s.slice(0, 40) : s || "Lista";
 }
 function rotuloPar(a, b) {

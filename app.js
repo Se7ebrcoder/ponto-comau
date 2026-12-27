@@ -719,6 +719,7 @@ function confirmarModelo() {
   const novo = {
     nome, arquivo, importadoEm: new Date().toISOString(), base64: paraBase64(buffer), perfil,
     funcionario: valorCelula(pl, perfil.funcionario?.ref).split("/")[0].trim(),
+    clienteFinal: valorCelula(pl, perfil.clienteFinal?.ref), local: valorCelula(pl, perfil.local?.ref),
     listas: anterior?.listas || {}, zerarVazios: zerar,
   };
   try { guardarModelo(id, novo); } catch {

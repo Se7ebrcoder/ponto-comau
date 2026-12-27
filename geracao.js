@@ -395,6 +395,8 @@ function renomearAba(nome, ano, mes) {
 /** Nome do arquivo gerado: o do modelo com o mês e o ano trocados (ex.: _10_2026 -> _11_2026, 11-2026 -> 12-2026). */
 export function nomeGerado(nomeModelo, ano, mes, extensao) {
   const base = String(nomeModelo || "Planilha").replace(/\.[^.]+$/, "");
-  const trocado = base.replace(/(\D|^)(0?[1-9]|1[0-2])([_\-. ])(20\d{2})(?!\d)/, (t, a, m, sep) => `${a}${pad(mes)}${sep}${ano}`);
-  return `${trocado === base ? `${base}_${pad(mes)}_${ano}` : trocado}.${extensao}`;
+  // O nome pode já estar no mesmo mês (novembro sobre novembro): o que vale é ter achado a data, não o texto mudar.
+  let achou = false;
+  const trocado = base.replace(/(\D|^)(0?[1-9]|1[0-2])([_\-. ])(20\d{2})(?!\d)/, (t, a, m, sep) => { achou = true; return `${a}${pad(mes)}${sep}${ano}`; });
+  return `${achou ? trocado : `${base}_${pad(mes)}_${ano}`}.${extensao}`;
 }
