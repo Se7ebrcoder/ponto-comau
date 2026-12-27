@@ -78,11 +78,12 @@ export async function desenharComprovante(dados) {
   const periodos = dados.layout === "periodos";
   const X = { dia: M, faixa: M + 136, pausa: M + 396, opcao: M + 508, horas: L - M };
   const larguraOpcao = X.horas - 96 - X.opcao;
-  // NGC: três colunas iguais entre o dia e o total.
-  const larguraPeriodo = (X.horas - 120 - X.faixa) / 3;
-  const XP = [0, 1, 2].map((i) => X.faixa + i * larguraPeriodo);
+  // Vários pares de horário: colunas iguais entre o dia e o total, com os nomes dos pares da planilha.
+  const titulos = dados.titulosPeriodos || ["MANHÃ", "TARDE", "NOITE"];
+  const larguraPeriodo = (X.horas - 120 - X.faixa) / titulos.length;
+  const XP = titulos.map((_, i) => X.faixa + i * larguraPeriodo);
   const cabecalho = periodos
-    ? [["DIA", X.dia, "left"], ["MANHÃ", XP[0], "left"], ["TARDE", XP[1], "left"], ["NOITE", XP[2], "left"], ["TOTAL", X.horas, "right"]]
+    ? [["DIA", X.dia, "left"], ...titulos.map((t, i) => [t, XP[i], "left"]), ["TOTAL", X.horas, "right"]]
     : [["DIA", X.dia, "left"], ["HORÁRIO", X.faixa, "left"], ["PAUSA", X.pausa, "left"], [dados.coluna, X.opcao, "left"], ["HORAS", X.horas, "right"]];
   ctx.letterSpacing = "2px";
   cabecalho.forEach(([t, x, a]) => texto(ctx, t, x, 452 + desce, { peso: 600, tam: 20, cor: COR.mudo, alinhar: a }));
@@ -105,8 +106,8 @@ export async function desenharComprovante(dados) {
     if (periodos) {
       l.periodos.forEach((t, k) => {
         const vazio = t === "—";
-        const w = texto(ctx, t, XP[k], base, { peso: vazio ? 500 : 600, tam: 26, cor: vazio ? COR.mudo : COR.texto });
-        if (k === 2 && l.mais1 && !vazio) marcaMais1(XP[k] + w + 8, base);
+        const w = texto(ctx, t, XP[k], base, { peso: vazio ? 500 : 600, tam: titulos.length > 3 ? 22 : 26, cor: vazio ? COR.mudo : COR.texto });
+        if (k === titulos.length - 1 && l.mais1 && !vazio) marcaMais1(XP[k] + w + 8, base);
       });
     } else {
       const w = texto(ctx, l.faixa, X.faixa, base, { peso: 600, tam: 30 });

@@ -1,26 +1,28 @@
-import { ErroPlanilha, PERIODOS_NGC, ehGME, ehNGC, gerarPlanilha, lerModelo, minutosDe, nomeArquivo, pausaMinutos, trechosDosPeriodos, batidasNGC } from "./xlsm.js";
+import { ErroPlanilha, minutosDe, pausaMinutos, trechosDosPeriodos, batidasNGC } from "./xlsm.js";
+import { lerPlanilha, analisar, ErroAdaptador } from "./adaptador.js";
+import { gerarComPerfil, nomeGerado, ErroGeracao } from "./geracao.js";
 import { desenharComprovante } from "./comprovante.js";
 
 const CHAVE = "ponto-comau.v1";
 const CHAVE_MODELO = "ponto-comau.modelo";
-const CHAVE_MODELO_GME = "ponto-comau.modelo-gme";
-const CHAVE_MODELO_NGC = "ponto-comau.modelo-ngc";
-const CLIENTES = ["comau", "gme", "ngc"];
-const NOME_CLIENTE = { comau: "COMAU", gme: "GME", ngc: "NGC" };
-const CHAVES_MODELO = { comau: CHAVE_MODELO, gme: CHAVE_MODELO_GME, ngc: CHAVE_MODELO_NGC };
+// Um modelo de planilha por cliente. A COMAU fica na chave antiga; os outros em "ponto-comau.modelo-<id>"
+// (GME e NGC já eram assim). Clientes novos ganham um id próprio ao importar a planilha.
+const chaveModelo = (id) => (id === "comau" ? CHAVE_MODELO : `${CHAVE_MODELO}-${id}`);
+const NOMES_ANTIGOS = { comau: "COMAU", gme: "GME", ngc: "NGC" };
 const CHAVE_TEMA = "ponto-comau.tema";
 const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 const SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const MIME_XLSM = "application/vnd.ms-excel.sheet.macroEnabled.12";
 const MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-// A COMAU sai .xlsm ou .xlsx, igual ao modelo escolhido; GME e NGC são sempre .xlsx.
-const mimeDe = (tipo, r) => (tipo === "comau" && r.extensao !== "xlsx" ? MIME_XLSM : MIME_XLSX);
+// A planilha gerada sai no formato do modelo: .xlsm (com macros) ou .xlsx.
+const mimeDe = (r) => (r.extensao === "xlsm" ? MIME_XLSM : MIME_XLSX);
 const ROTULO_GERAR = "Gerar planilha de horas";
 
 const $ = (sel, raiz = document) => raiz.querySelector(sel);
 const pad = (n) => String(n).padStart(2, "0");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const semAcento = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 
 // ---------- Datas ----------
 const chaveData = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -45,27 +47,27 @@ function completarHora(el) {
 // ---------- Cálculos ----------
 // Enquanto o almoço está sendo digitado, só vale quando os dois horários estão completos.
 const pausaDe = (r) => pausaMinutos(horaOk(r.almocoSaida) && horaOk(r.almocoVolta) ? r : { jantar: r.jantar });
-// NGC: os seis campos (De/Até de manhã, tarde e noite) são batidas em ordem, pulando as vazias,
-// que formam pares entrada/saída: De 08:00 na manhã, 11:00–12:00 na tarde e Até 20:00 na noite
-// = 08:00–11:00 e 12:00–20:00 (almoço de 11 a 12). Nenhum campo é obrigatório; o vazio vira 00:00
-// na planilha e não conta. 00:00 digitado é meia-noite. Horário incompleto (digitando) conta como vazio.
-const periodosVazios = () => [["", ""], ["", ""], ["", ""]];
+// Planilha com vários pares de horário (ex.: manhã, tarde e noite): os campos De/Até são batidas em ordem,
+// pulando as vazias, que formam pares entrada/saída: De 08:00 no 1º, 11:00–12:00 no 2º e Até 20:00 no 3º
+// = 08:00–11:00 e 12:00–20:00 (almoço de 11 a 12). Nenhum campo é obrigatório; o vazio não conta.
+// 00:00 digitado é meia-noite. Horário incompleto (digitando) conta como vazio.
+const periodosVazios = (n = 3) => Array.from({ length: n }, () => ["", ""]);
 const soValidos = (periodos) => periodos.map((p) => p.map((h) => (horaOk(h) ? h : "")));
 const trechosValidos = (periodos) => trechosDosPeriodos(soValidos(periodos));
 // Pares entrada/saída em texto ("08:00–11:00"), mais a batida sem par, se houver.
-function paresNGC(periodos) {
+function paresDoPonto(periodos) {
   const b = batidasNGC(soValidos(periodos)), pares = [];
   for (let k = 0; k < b.length; k += 2) pares.push({ de: b[k].h, ate: b[k + 1]?.h || "" });
   return pares;
 }
-// Início e fim do ponto da NGC (lista e sobreposição): da primeira batida à última saída.
-// Sem nenhum par, a única batida. Na NGC o ponto nunca fica "sem fim".
+// Início e fim de um ponto com vários pares (lista e sobreposição): da primeira batida à última saída.
+// Sem nenhum par, a única batida. Esse ponto nunca fica "sem fim".
 function resumoPeriodos(periodos) {
-  const pares = paresNGC(periodos), completos = pares.filter((p) => p.ate);
+  const pares = paresDoPonto(periodos), completos = pares.filter((p) => p.ate);
   const inicio = pares[0]?.de || "";
   return { inicio, fim: completos.at(-1)?.ate || inicio };
 }
-const textoPeriodos = (r) => paresNGC(r.periodos || []).map(({ de, ate }) => `${de}–${ate || "--:--"}`).join(" · ");
+const textoPeriodos = (r) => paresDoPonto(r.periodos || []).map(({ de, ate }) => `${de}–${ate || "--:--"}`).join(" · ");
 function minutosTrabalhados(r) {
   if (r.periodos) return trechosValidos(r.periodos).reduce((s, { a, b }) => s + (b > a ? b - a : 0), 0);
   if (!horaOk(r.inicio) || !horaOk(r.fim)) return 0;
@@ -88,9 +90,10 @@ const ehAndroid = /Android/i.test(navigator.userAgent);
 const temPastaNoAparelho = ehAndroid && !!window.showDirectoryPicker;
 
 // ---------- Armazenamento (só neste aparelho) ----------
-const PADRAO = { registros: {}, config: { centroPadrao: null, jantarPadrao: true, commessaPadrao: "", centrosExtras: [], commessasExtras: [], ultimoBackup: null, lembreteBackup: null, alteradoEm: null, pastaBackup: null, pastaFalhou: false } };
+const PADRAO = { registros: {}, config: { jantarPadrao: true, ultimoBackup: null, lembreteBackup: null, alteradoEm: null, pastaBackup: null, pastaFalhou: false } };
 let dados = carregar();
-let modelos = carregarModelos(); // { comau, gme, ngc }: cada um { arquivo, importadoEm, funcionario, centros, base64 } ou null
+// { [cliente]: { nome, arquivo, importadoEm, funcionario, base64, perfil, listas, zerarVazios } }
+let modelos = carregarModelos();
 
 // Cada cliente tem seus pontos: o mesmo dia pode ter um ponto de cada cliente.
 function chaveRegistro(data, cliente) { return cliente && cliente !== "comau" ? `${data}#${cliente}` : data; }
@@ -121,55 +124,84 @@ function carregar() {
 }
 
 function carregarModelos() {
-  const ler = (chave) => { try { return JSON.parse(localStorage.getItem(chave)); } catch { return null; } };
-  const m = { comau: ler(CHAVE_MODELO), gme: ler(CHAVE_MODELO_GME), ngc: ler(CHAVE_MODELO_NGC) };
+  const m = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k !== CHAVE_MODELO && !k.startsWith(`${CHAVE_MODELO}-`)) continue;
+      const id = k === CHAVE_MODELO ? "comau" : k.slice(CHAVE_MODELO.length + 1);
+      try { const v = JSON.parse(localStorage.getItem(k)); if (v?.base64) m[id] = v; } catch { /* modelo corrompido: ignora */ }
+    }
+  } catch { /* armazenamento bloqueado */ }
   // Antes havia um modelo só, guardado sempre na mesma chave, que podia ser o da GME.
-  if (ehGME(m.comau?.arquivo)) {
+  if (m.comau && !m.comau.perfil && /gme/i.test(m.comau.arquivo || "")) {
     m.gme = m.gme || m.comau;
-    m.comau = null;
-    try { localStorage.setItem(CHAVE_MODELO_GME, JSON.stringify(m.gme)); localStorage.removeItem(CHAVE_MODELO); } catch { /* tenta de novo na próxima abertura */ }
+    delete m.comau;
+    try { localStorage.setItem(chaveModelo("gme"), JSON.stringify(m.gme)); localStorage.removeItem(CHAVE_MODELO); } catch { /* tenta de novo na próxima abertura */ }
   }
   return m;
 }
 
-const clientesComModelo = () => CLIENTES.filter((c) => modelos[c]);
+/** Guarda o modelo de um cliente (lança erro se o armazenamento estiver cheio). */
+function guardarModelo(id, m) {
+  localStorage.setItem(chaveModelo(id), JSON.stringify(m));
+  modelos[id] = m;
+}
+
+const ORDEM_ANTIGA = ["comau", "gme", "ngc"];
+const clientesComModelo = () => Object.keys(modelos).filter((c) => modelos[c]).sort((a, b) =>
+  ((ORDEM_ANTIGA.indexOf(a) + 1) || 99) - ((ORDEM_ANTIGA.indexOf(b) + 1) || 99) || String(modelos[a].importadoEm).localeCompare(String(modelos[b].importadoEm)));
+// Clientes com modelo ou com pontos salvos (um ponto pode ser de um cliente cujo modelo saiu do aparelho).
+const clientesConhecidos = () => [...new Set([...clientesComModelo(), ...Object.values(dados.registros).map((r) => r.cliente)])];
 const variosClientes = () => clientesComModelo().length > 1;
+const nomeCliente = (id) => modelos[id]?.nome || NOMES_ANTIGOS[id] || String(id || "").toUpperCase();
 function clienteInicial() {
   const salvo = dados.config.cliente;
   if (salvo && modelos[salvo]) return salvo;
   return clientesComModelo()[0] || "comau";
 }
 
-// No cliente GME, o ponto pede almoço e commessa; na NGC, os períodos manhã, tarde e noite.
-const modeloGME = () => ui.cliente === "gme";
-const modeloNGC = () => ui.cliente === "ngc";
+// ---------- Layout do ponto: vem do perfil da planilha do cliente (adaptador) ----------
+const perfilDe = (id = ui.cliente) => modelos[id]?.perfil || null;
+// Sem perfil (modelo antigo ainda sendo analisado): GME e NGC têm três pares; os demais, início e fim.
+const nPares = (id = ui.cliente) => perfilDe(id)?.pares?.length || (id === "gme" || id === "ngc" ? 3 : 1);
+const modoPares = (id = ui.cliente) => nPares(id) > 1;
+const temColunaPausa = (id = ui.cliente) => (perfilDe(id) ? !!perfilDe(id).pausa : !modoPares(id));
+const rotuloPar = (i, id = ui.cliente) => perfilDe(id)?.pares?.[i]?.rotulo || `${i + 1}º horário`;
+// Listas do ponto (centro de custo, commessa, canteiro...): as que têm opções ou lugar na planilha para itens novos.
+const listasDe = (id = ui.cliente) => (perfilDe(id)?.listas || []).filter((ls) => ls.opcoes?.length || ls.origem);
+const confLista = (ls, id = ui.cliente) => modelos[id]?.listas?.[ls.col] || {};
+function opcoesLista(ls, id = ui.cliente) {
+  const todas = [...ls.opcoes.map((c) => ({ codigo: c, linha: ls.descricoes?.[c] || "" })), ...(confLista(ls, id).extras || [])];
+  return todas.filter((x, i) => todas.findIndex((y) => y.codigo === x.codigo) === i);
+}
+function rotuloOpcao(ls, codigo, id = ui.cliente) {
+  const o = opcoesLista(ls, id).find((x) => x.codigo === String(codigo));
+  return o?.linha ? `${o.codigo} – ${o.linha}` : String(codigo).trim();
+}
+const padraoLista = (ls, id = ui.cliente) => confLista(ls, id).padrao ?? ls.maisUsado ?? "";
+// Valor de uma lista num ponto: o escolhido; nos pontos antigos, o centro de custo ou a commessa.
+function valorLista(r, ls) {
+  if (r.listas && ls.col in r.listas) return r.listas[ls.col];
+  const rot = semAcento(ls.rotulo);
+  if (/commessa|comessa/.test(rot) && r.commessa !== undefined) return String(r.commessa);
+  if (/centro|projeto/.test(rot) && r.centro) return r.centro;
+  return undefined;
+}
+// Listas para a geração: padrão e itens adicionados no app, por coluna.
+const listasParaGerar = (id) => Object.fromEntries((perfilDe(id)?.listas || []).map((ls) => [ls.col, { padrao: padraoLista(ls, id), extras: confLista(ls, id).extras || [] }]));
 
-// Opções do ponto: as da legenda de cada modelo mais as adicionadas à mão no app (Ajustes ou no próprio campo).
 const NOVO_ITEM = "__novo__";
-const centroPadrao = () => dados.config.centroPadrao || modelos.comau?.centros?.[0] || "";
-const listaCentros = () => [...(modelos.comau?.centros || []), ...(dados.config.centrosExtras || [])];
-const listaCommessas = () => [...(modelos.gme?.commessas || []), ...(dados.config.commessasExtras || [])];
-function rotuloCommessa(codigo) {
-  const item = listaCommessas().find((c) => c.codigo === String(codigo));
-  return item?.linha ? `${item.codigo} – ${item.linha}` : String(codigo);
-}
 const opcaoHtml = (valor, rotulo, atual) => `<option value="${esc(valor)}" ${valor === atual ? "selected" : ""}>${esc(rotulo)}</option>`;
-function campoCentro(id, atual, rotulo) {
-  const lista = [...new Set([...listaCentros(), atual].filter(Boolean))];
-  return `<select id="${id}" class="opcao" data-atual="${esc(atual || "")}" aria-label="${rotulo}">${lista.map((c) => opcaoHtml(c, c.trim(), atual)).join("")}
-      ${opcaoHtml(NOVO_ITEM, "+ Adicionar centro de custo…", "")}</select>`;
-}
-function campoCommessa(id, atual, rotulo) {
-  const lista = listaCommessas();
-  // Sem tabela no modelo, a commessa é digitada.
-  if (!lista.length) return `<input id="${id}" class="numero" inputmode="numeric" maxlength="12" value="${esc(atual)}" placeholder="—" aria-label="${rotulo}">`;
+function campoLista(ls, id, atual, rotulo) {
+  const lista = opcoesLista(ls);
   const valor = String(atual ?? "");
   const conhecida = !valor || lista.some((c) => c.codigo === valor);
-  return `<select id="${id}" class="opcao" data-atual="${esc(valor)}" aria-label="${rotulo}">
-      ${opcaoHtml("", "Sem commessa", valor)}
-      ${lista.map((c) => opcaoHtml(c.codigo, rotuloCommessa(c.codigo), valor)).join("")}
+  return `<select id="${id}" class="opcao" data-col="${ls.col}" data-atual="${esc(valor)}" aria-label="${esc(rotulo)}">
+      ${opcaoHtml("", "—", valor)}
+      ${lista.map((c) => opcaoHtml(c.codigo, rotuloOpcao(ls, c.codigo), valor)).join("")}
       ${conhecida ? "" : opcaoHtml(valor, valor, valor)}
-      ${opcaoHtml(NOVO_ITEM, "+ Adicionar commessa…", "")}
+      ${ls.origem ? opcaoHtml(NOVO_ITEM, `+ Adicionar ${ls.rotulo.toLowerCase()}…`, "") : ""}
     </select>`;
 }
 
@@ -226,16 +258,26 @@ const ui = { aba: "registrar", ano: hoje.getFullYear(), mes: hoje.getMonth() + 1
 // Formulário da tela Registrar: sempre começa um ponto novo. `original` é a data do
 // registro em edição, aberto pela lista de Registros (ou null se novo).
 let form;
+const listasPadrao = () => Object.fromEntries(listasDe().map((ls) => [ls.col, padraoLista(ls)]));
 const formNovo = (data = chaveData(new Date())) => ({
-  data, inicio: "", fim: "", jantar: ui.cliente === "comau" && dados.config.jantarPadrao, almocoSaida: "", almocoVolta: "",
-  // Só a NGC tem períodos: nos outros clientes o cálculo usa início, fim e pausa.
-  periodos: modeloNGC() ? periodosVazios() : undefined,
-  commessa: dados.config.commessaPadrao || "", centro: centroPadrao(), obs: "", original: null, alterado: false,
+  data, inicio: "", fim: "", jantar: !modoPares() && temColunaPausa() && dados.config.jantarPadrao, almocoSaida: "", almocoVolta: "",
+  // Vários pares: campos De/Até; um par: início, fim e pausa.
+  periodos: modoPares() ? periodosVazios(nPares()) : undefined,
+  listas: listasPadrao(), obs: "", original: null, alterado: false,
 });
+// Horários de um ponto nos pares da planilha. Pontos de início/almoço/fim viram horários em sequência.
+function periodosDoPonto(r, n) {
+  const p = periodosVazios(n);
+  if (r.periodos) { r.periodos.forEach((par, i) => { if (i < n) p[i] = [par[0] || "", par[1] || ""]; }); return p; }
+  const campos = [r.inicio, ...(horaOk(r.almocoSaida) ? [r.almocoSaida, r.almocoVolta || ""] : []), r.fim].map((h) => h || "");
+  campos.forEach((h, k) => { if (k < 2 * n) p[k >> 1][k % 2] = h; });
+  return p;
+}
 const formDe = (r) => ({
   data: r.data, inicio: r.inicio || "", fim: r.fim || "", jantar: !!r.jantar, almocoSaida: r.almocoSaida || "", almocoVolta: r.almocoVolta || "",
-  periodos: r.periodos ? r.periodos.map((p) => [...p]) : modeloNGC() ? periodosVazios() : undefined,
-  commessa: r.commessa ?? (dados.config.commessaPadrao || ""), centro: r.centro || centroPadrao(), obs: r.obs || "", original: r.data, alterado: false,
+  periodos: modoPares() ? periodosDoPonto(r, nPares()) : undefined,
+  listas: Object.fromEntries(listasDe().map((ls) => [ls.col, valorLista(r, ls) ?? padraoLista(ls)])),
+  obs: r.obs || "", original: r.data, alterado: false,
 });
 function navegar(aba, { manterForm = false } = {}) {
   ui.aba = aba;
@@ -262,7 +304,7 @@ function abrirHoje({ avisarAbertura = false, outrosClientes = false } = {}) {
     if (avisarAbertura) avisar(meu.fim || meu.periodos ? "Ponto de hoje aberto para editar" : `Ponto de hoje em aberto: início às ${meu.inicio}`);
     return;
   }
-  if (outrosClientes && CLIENTES.some((c) => c !== ui.cliente && dados.registros[chaveRegistro(hoje, c)])) escolherData(hoje);
+  if (outrosClientes && clientesConhecidos().some((c) => c !== ui.cliente && dados.registros[chaveRegistro(hoje, c)])) escolherData(hoje);
 }
 
 function render() {
@@ -285,7 +327,7 @@ function render() {
 // Só aparece com mais de um modelo: pontos, totais, planilha e comprovante seguem o cliente escolhido.
 function seletorCliente() {
   if (!variosClientes()) return "";
-  const opcao = (c) => `<button data-acao="cliente" data-valor="${c}" aria-pressed="${ui.cliente === c}">${NOME_CLIENTE[c]}</button>`;
+  const opcao = (c) => `<button data-acao="cliente" data-valor="${c}" aria-pressed="${ui.cliente === c}">${esc(nomeCliente(c))}</button>`;
   return `<div class="linha">
       <span class="lbl-forte">Cliente</span>
       <div class="seg" role="group" aria-label="Cliente">${clientesComModelo().map(opcao).join("")}</div>
@@ -311,27 +353,26 @@ const linhaHora = (campo, valor, rotulo) => `<div class="linha">
         <button class="link" data-acao="agora" data-campo="${campo}">Agora</button>
       </div>`;
 
-// NGC: De/Até de manhã, tarde e noite, como na planilha. "Agora" preenche o próximo horário vazio.
+// Vários pares (ex.: manhã, tarde e noite): De/Até de cada par, com os nomes da planilha. "Agora" preenche o próximo vazio.
 function blocoPeriodos(f) {
-  if (!f.periodos) f.periodos = periodosVazios();
-  const linha = (i) => `<span class="lbl">${PERIODOS_NGC[i]}${i === 2 ? ' <span class="mais1" id="c-mais1" hidden>+1</span>' : ""}</span>
-        ${campoHora(`f-p${i}-de`, f.periodos[i][0], `${PERIODOS_NGC[i]}, de`)}
-        ${campoHora(`f-p${i}-ate`, f.periodos[i][1], `${PERIODOS_NGC[i]}, até`)}`;
+  const n = nPares();
+  if (!f.periodos || f.periodos.length !== n) f.periodos = periodosDoPonto(f, n);
+  const linha = (i) => `<span class="lbl">${esc(rotuloPar(i))}${i === n - 1 ? ' <span class="mais1" id="c-mais1" hidden>+1</span>' : ""}</span>
+        ${campoHora(`f-p${i}-de`, f.periodos[i][0], `${rotuloPar(i)}, de`)}
+        ${campoHora(`f-p${i}-ate`, f.periodos[i][1], `${rotuloPar(i)}, até`)}`;
   return `<div class="linha">
         <span class="lbl cresce">Horários</span>
         <button class="link" data-acao="agora-periodo">Agora</button>
       </div>
       <div class="periodos">
         <span></span><span class="dica">De</span><span class="dica">Até</span>
-        ${[0, 1, 2].map(linha).join("")}
+        ${Array.from({ length: n }, (_, i) => linha(i)).join("")}
       </div>`;
 }
 
 function telaRegistrar() {
   const f = form;
-  const gme = modeloGME();
-  const ngc = modeloNGC();
-  const pausaPendente = gme && f.original && f.jantar && !f.almocoSaida;
+  const pares = modoPares();
   const comPausa = f.jantar || (f.almocoSaida && f.almocoVolta);
   return `<div class="total">
       <span class="rotulo">Horas trabalhadas</span>
@@ -344,53 +385,43 @@ function telaRegistrar() {
         <span class="valor" id="c-data"></span>
         <input type="date" id="f-data" value="${f.data}" aria-label="Data">
       </label>
-      ${ngc ? blocoPeriodos(f) : `${linhaHora("inicio", f.inicio, "Início")}
-      ${gme ? `${linhaHora("almoco-saida", f.almocoSaida, "Saída almoço")}${linhaHora("almoco-volta", f.almocoVolta, "Volta almoço")}` : ""}
+      ${pares ? blocoPeriodos(f) : `${linhaHora("inicio", f.inicio, "Início")}
       <div class="linha">
         <span class="lbl cresce">Fim <span class="mais1" id="c-mais1" hidden>+1</span></span>
         ${campoHora("f-fim", f.fim, "Fim")}
         <button class="link" data-acao="agora" data-campo="fim">Agora</button>
       </div>`}
-      ${gme || ngc ? "" : `<div class="linha">
+      ${pares || !temColunaPausa() ? "" : `<div class="linha">
         <span class="lbl">Pausa (min)</span>
         <div class="seg" role="group" aria-label="Pausa">
           <button data-acao="pausa" data-valor="0" aria-pressed="${!comPausa}">0</button>
           <button data-acao="pausa" data-valor="60" aria-pressed="${!!comPausa}">60</button>
         </div>
       </div>`}
-      ${gme ? `<div class="linha empilhada">
-        <span class="lbl">Commessa</span>
-        ${campoCommessa("f-commessa", f.commessa, "Commessa")}
-      </div>` : !ngc && modelos.comau ? `<div class="linha empilhada">
-        <span class="lbl">Centro de custo</span>
-        ${campoCentro("f-centro", f.centro, "Centro de custo")}
-      </div>` : ""}
+      ${listasDe().map((ls) => `<div class="linha empilhada">
+        <span class="lbl">${esc(ls.rotulo)}</span>
+        ${campoLista(ls, `f-lista-${ls.col}`, f.listas?.[ls.col], ls.rotulo)}
+      </div>`).join("")}
       <div class="linha">
         <input id="f-obs" class="nota" value="${esc(f.obs)}" maxlength="120" placeholder="Observação (opcional, vai para a planilha)" aria-label="Observação">
       </div>
     </div>
-    <p class="estado">${f.original ? `Editando o registro de ${curta(f.original)}` : "Novo registro"}${pausaPendente ? ". Este dia tinha pausa de 60 min: informe a saída e a volta do almoço." : ""}</p>
+    <p class="estado">${f.original ? `Editando o registro de ${curta(f.original)}` : "Novo registro"}</p>
     ${f.original ? '<button class="link perigo" data-acao="excluir">Excluir este dia</button>' : ""}`;
 }
 
 function lerFormulario() {
   form.data = $("#f-data").value;
   form.obs = $("#f-obs").value.trim();
-  if (modeloNGC()) {
-    form.periodos = [0, 1, 2].map((i) => [$(`#f-p${i}-de`).value, $(`#f-p${i}-ate`).value]);
+  form.listas = { ...(form.listas || {}) };
+  for (const el of document.querySelectorAll('[id^="f-lista-"]')) if (el.value !== NOVO_ITEM) form.listas[el.dataset.col] = el.value;
+  if (modoPares()) {
+    form.periodos = Array.from({ length: nPares() }, (_, i) => [$(`#f-p${i}-de`).value, $(`#f-p${i}-ate`).value]);
     Object.assign(form, resumoPeriodos(form.periodos), { jantar: false });
     return;
   }
   form.inicio = $("#f-inicio").value;
   form.fim = $("#f-fim").value;
-  if (modeloGME()) {
-    form.jantar = false;
-    form.almocoSaida = $("#f-almoco-saida").value;
-    form.almocoVolta = $("#f-almoco-volta").value;
-    form.commessa = $("#f-commessa").value.trim();
-  } else {
-    form.centro = $("#f-centro")?.value ?? form.centro;
-  }
 }
 
 function atualizarCalculo() {
@@ -404,11 +435,11 @@ function atualizarCalculo() {
 
 function validar(v) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v.data)) return "Informe a data.";
-  const erroHorarios = modeloNGC() ? validarPeriodos(v.periodos) : validarTurno(v);
+  const erroHorarios = modoPares() ? validarPeriodos(v.periodos) : validarTurno(v);
   if (erroHorarios) return erroHorarios;
   if (dados.registros[chaveRegistro(v.data, ui.cliente)] && v.data !== v.original) return `Já existe um registro em ${curta(v.data)}. Para alterá-lo, escolha esse dia de novo no calendário ou toque nele em Registros.`;
   const conflito = pontoSobreposto(v);
-  if (conflito) return `Este horário se sobrepõe ao ponto da ${NOME_CLIENTE[conflito.cliente]} de ${curta(conflito.data)} (${conflito.inicio}–${conflito.fim}).`;
+  if (conflito) return `Este horário se sobrepõe ao ponto da ${nomeCliente(conflito.cliente)} de ${curta(conflito.data)} (${conflito.inicio}–${conflito.fim}).`;
   return "";
 }
 
@@ -421,11 +452,11 @@ function validarTurno(v) {
   return validarAlmoco(v);
 }
 
-// NGC: nenhum campo é obrigatório (o vazio vira 00:00 e não conta). Basta um horário preenchido;
+// Vários pares: nenhum campo é obrigatório (o vazio não conta). Basta um horário preenchido;
 // as batidas precisam seguir em ordem ao longo do turno (pode passar da meia-noite, até 24 h).
 function validarPeriodos(periodos) {
-  const campo = (i) => `"${i % 2 ? "Até" : "De"}" da ${PERIODOS_NGC[i >> 1].toLowerCase()}`;
-  for (let i = 0; i < 3; i++) {
+  const campo = (i) => `"${i % 2 ? "Até" : "De"}" (${rotuloPar(i >> 1)})`;
+  for (let i = 0; i < periodos.length; i++) {
     const [de, ate] = periodos[i];
     if (de && !horaOk(de)) return `Horário ${campo(2 * i)} inválido ("${de}"). Digite no formato hh:mm, ex.: 08:00.`;
     if (ate && !horaOk(ate)) return `Horário ${campo(2 * i + 1)} inválido ("${ate}"). Digite no formato hh:mm, ex.: 12:00.`;
@@ -477,7 +508,7 @@ function escolherData(data) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) { atualizarCalculo(); return; }
   lerFormulario();
   const doDia = (c) => dados.registros[chaveRegistro(data, c)];
-  const outros = CLIENTES.filter((c) => c !== ui.cliente && doDia(c));
+  const outros = clientesConhecidos().filter((c) => c !== ui.cliente && doDia(c));
   const cliente = doDia(ui.cliente) ? ui.cliente : outros[0];
   const digitou = !form.original && form.alterado && temHorarioDigitado(form);
   if (!cliente) {
@@ -485,7 +516,7 @@ function escolherData(data) {
     if (form.original) { form = formNovo(data); render(); } else atualizarCalculo();
     return;
   }
-  if (digitou && !confirm(`O dia ${curta(data)} já tem ponto salvo${cliente !== ui.cliente ? ` da ${NOME_CLIENTE[cliente]}` : ""}. Abrir esse ponto para editar?\n\nOs horários que você digitou agora serão descartados.`)) {
+  if (digitou && !confirm(`O dia ${curta(data)} já tem ponto salvo${cliente !== ui.cliente ? ` da ${nomeCliente(cliente)}` : ""}. Abrir esse ponto para editar?\n\nOs horários que você digitou agora serão descartados.`)) {
     // Fica com o que foi digitado, na data escolhida (ao salvar, o app avisa que o dia já tem ponto).
     atualizarCalculo();
     return;
@@ -494,17 +525,17 @@ function escolherData(data) {
   if (trocou) { ui.cliente = cliente; dados.config.cliente = cliente; salvar(); }
   form = { ...formDe(doDia(cliente)), doCalendario: true };
   render();
-  const tambem = CLIENTES.filter((c) => c !== cliente && doDia(c)).map((c) => NOME_CLIENTE[c]);
+  const tambem = clientesConhecidos().filter((c) => c !== cliente && doDia(c)).map((c) => nomeCliente(c));
   if (trocou) {
     // Quem trabalha para dois clientes no mesmo dia pode voltar e lançar o ponto do cliente que estava escolhido.
-    const outrosTambem = tambem.filter((n) => n !== NOME_CLIENTE[anterior]);
+    const outrosTambem = tambem.filter((n) => n !== nomeCliente(anterior));
     abrirDialogo(`<div class="folha">
         <div class="icone-resultado info"><svg viewBox="0 0 24 24"><path d="M12 11v6M12 7.5h.01"/></svg></div>
-        <h2>Ponto da ${NOME_CLIENTE[cliente]}</h2>
-        <p class="sub-folha" style="color:var(--texto)">O dia ${curta(data)} já tem ponto da ${NOME_CLIENTE[cliente]}. O app mudou para o layout da ${NOME_CLIENTE[cliente]} e abriu esse ponto para você editar.${outrosTambem.length ? ` Este dia também tem ponto da ${outrosTambem.join(" e da ")}.` : ""}</p>
+        <h2>Ponto da ${esc(nomeCliente(cliente))}</h2>
+        <p class="sub-folha" style="color:var(--texto)">O dia ${curta(data)} já tem ponto da ${esc(nomeCliente(cliente))}. O app mudou para o layout da ${esc(nomeCliente(cliente))} e abriu esse ponto para você editar.${outrosTambem.length ? ` Este dia também tem ponto da ${outrosTambem.join(" e da ")}.` : ""}</p>
         <div class="pilha">
           <button class="primario" data-acao="fechar">Entendi</button>
-          <button class="secundario" data-acao="novo-no-dia" data-cliente="${anterior}" data-data="${data}">Lançar novo ponto da ${NOME_CLIENTE[anterior]} neste dia</button>
+          <button class="secundario" data-acao="novo-no-dia" data-cliente="${anterior}" data-data="${data}">Lançar novo ponto da ${esc(nomeCliente(anterior))} neste dia</button>
         </div>
       </div>`);
   } else {
@@ -522,9 +553,9 @@ function salvarRegistro() {
   const erro = validar(form);
   if (erro) return mostrarErro("Não foi possível salvar", erro);
   if (form.original && form.original !== form.data) delete dados.registros[chaveRegistro(form.original, ui.cliente)];
-  const { data, inicio, fim, jantar, almocoSaida, almocoVolta, commessa, centro, obs } = form;
-  const extra = modeloNGC() ? { periodos: form.periodos } : modeloGME() ? { commessa } : { centro };
-  const registro = { data, cliente: ui.cliente, inicio, fim, jantar, almocoSaida, almocoVolta, obs, ...extra };
+  const { data, inicio, fim, jantar, almocoSaida, almocoVolta, obs, listas } = form;
+  const extra = modoPares() ? { periodos: form.periodos } : {};
+  const registro = { data, cliente: ui.cliente, inicio, fim, jantar, almocoSaida, almocoVolta, obs, listas, ...extra };
   dados.registros[chaveRegistro(data, ui.cliente)] = registro;
   if (!salvar()) return;
   const editando = form.original && !form.doCalendario;
@@ -554,7 +585,7 @@ function telaRegistros() {
     const d = dataDe(r.data);
     const completo = r.inicio && r.fim;
     const pausa = r.periodos ? textoPeriodos(r) : r.almocoSaida && r.almocoVolta ? `almoço ${r.almocoSaida}–${r.almocoVolta}` : r.jantar ? "pausa 60 min" : "sem pausa";
-    const opcao = modeloGME() ? (r.commessa ? `commessa ${rotuloCommessa(r.commessa)}` : "") : modeloNGC() ? "" : (r.centro && r.centro !== centroPadrao() ? r.centro.trim() : "");
+    const opcao = listasDe().map((ls) => { const v = valorLista(r, ls); return v && v !== padraoLista(ls) ? rotuloOpcao(ls, v) : ""; }).filter(Boolean).join(" · ");
     const meta = [pausa, opcao, r.obs].filter(Boolean).join(" · ");
     return `<li><button class="reg" data-acao="editar" data-data="${r.data}" aria-label="Editar ${curta(r.data)}">
         <span class="reg-dia"><b>${d.getDate()}</b><small>${SEMANA[d.getDay()]}</small></span>
@@ -588,39 +619,142 @@ function mudarMes(delta) {
 }
 
 // ---------- Gerar planilha ----------
-async function escolherModelo() {
+// ---------- Modelo da planilha: importar, analisar e confirmar ----------
+// O app analisa qualquer planilha de horas (adaptador) e mostra o que entendeu antes de usar.
+let importacao = null;
+
+async function escolherModelo(idTrocar = null) {
   const arq = await escolherArquivo(`.xlsm,.xlsx,${MIME_XLSM},${MIME_XLSX}`);
   if (!arq) return;
-  let buffer, lido;
+  abrirDialogo(`<div class="folha">
+      <h2>Analisando a planilha…</h2>
+      <p class="sub-folha">${esc(arq.name)}</p>
+      <div class="carregando" aria-hidden="true"></div>
+    </div>`);
   try {
-    buffer = await arq.arrayBuffer();
-    lido = await lerModelo(window.JSZip, buffer, arq.name);
-  } catch (e) { return mostrarErro("Modelo inválido", mensagemDe(e)); }
-  const novo = { arquivo: arq.name, importadoEm: new Date().toISOString(), funcionario: lido.funcionario, centros: lido.centros, commessas: lido.commessas,
-    ...(lido.tipo === "ngc" ? { clienteFinal: lido.clienteFinal, local: lido.local } : {}), base64: paraBase64(buffer) };
-  try { localStorage.setItem(CHAVES_MODELO[lido.tipo], JSON.stringify(novo)); } catch {
+    const buffer = await arq.arrayBuffer();
+    const pl = await lerPlanilha(window.JSZip, buffer);
+    const perfil = analisar(pl);
+    importacao = { arquivo: arq.name, buffer, pl, perfil, idTrocar };
+    mostrarConfirmacao();
+  } catch (e) {
+    mostrarErro("Não consegui entender esta planilha", `${mensagemDe(e)} Escolha uma planilha de horas com uma linha por dia (dias 1 a 31) e colunas de entrada e saída.`);
+  }
+}
+
+// Nome sugerido para o cliente: palavra conhecida no nome do arquivo (COMAU, GME, NGC...) ou o nome do arquivo.
+function sugestaoNome(arquivo) {
+  const base = String(arquivo).replace(/\.[^.]+$/, "");
+  const conhecido = base.match(/\b(COMAU|GME|NGC)\b/i) || base.match(/(?:^|[_\- ])([A-Z]{2,}[A-Z0-9]*)(?=[_\- ]|$)/);
+  return (conhecido ? conhecido[1] : base.split(/[_\-]/)[0]).toUpperCase().slice(0, 24);
+}
+
+function valorCelula(pl, ref) {
+  const v = ref ? pl.celulas.get(ref)?.v : null;
+  return v === null || v === undefined ? "" : String(v).trim();
+}
+
+function mostrarConfirmacao() {
+  const { arquivo, pl, perfil, idTrocar } = importacao;
+  const nome = idTrocar ? nomeCliente(idTrocar) : sugestaoNome(arquivo);
+  const cab = perfil.cabecalhos || {};
+  const colunas = Object.keys(cab).sort((a, b) => a.length - b.length || a.localeCompare(b));
+  const opcoesCol = (atual, vazio) => `${vazio ? `<option value="" ${!atual ? "selected" : ""}>${vazio}</option>` : ""}${colunas.map((c) =>
+    `<option value="${c}" ${c === atual ? "selected" : ""}>${c} · ${esc(cab[c].split(" / ").pop().slice(0, 28))}</option>`).join("")}`;
+  const linha = (rotulo, conteudo) => `<div class="linha empilhada"><span class="lbl">${rotulo}</span>${conteudo}</div>`;
+  const sel = (id, atual, vazio) => `<select id="${id}" class="opcao">${opcoesCol(atual, vazio)}</select>`;
+  const funcionario = valorCelula(pl, perfil.funcionario?.ref).split("/")[0].trim();
+  const pares = perfil.pares.map((p, i) => linha(perfil.pares.length > 1 ? `${esc(p.rotulo || `${i + 1}º horário`)}: entrada e saída` : "Início e fim",
+    `<div class="duas">${sel(`i-p${i}-e`, p.entrada)}${sel(`i-p${i}-s`, p.saida)}</div>`)).join("");
+  const listas = perfil.listas.filter((ls) => ls.opcoes.length || ls.origem);
+  const existente = !idTrocar && clientesComModelo().find((c) => nomeCliente(c).toLowerCase() === nome.toLowerCase());
+  abrirDialogo(`<div class="folha">
+      <h2>Confira a planilha</h2>
+      <p class="sub-folha">${esc(arquivo)}<br>Veja se o app entendeu certo. Se algo estiver errado, corrija a coluna.</p>
+      ${linha("Nome do cliente", `<input id="i-nome" class="campo-texto" maxlength="24" autocomplete="off" value="${esc(nome)}" aria-label="Nome do cliente">`)}
+      <p class="dica" style="margin:4px 0 10px">${existente ? `Já existe a planilha ${esc(nome)}: ela será trocada por esta, e os pontos continuam.` : "Aparece no seletor de cliente, no topo do app."}</p>
+      <ul class="resumo-planilha">
+        <li><b>Funcionário:</b> ${esc(funcionario || "não encontrado")}</li>
+        <li><b>Dias do mês:</b> linhas ${perfil.linhaInicial} a ${perfil.linhaFinal} (coluna ${perfil.colData})</li>
+        <li><b>Mês:</b> célula ${esc(perfil.mes?.ref || "—")}${perfil.mes?.ano ? ` · ano em ${perfil.mes.ano}` : ""}</li>
+        <li><b>Total do mês:</b> ${perfil.total ? `célula ${perfil.total.ref}` : "não encontrado"}</li>
+        ${listas.length ? `<li><b>Listas:</b> ${listas.map((ls) => `${esc(ls.rotulo)} (${ls.opcoes.length} opções)`).join(" · ")}</li>` : ""}
+      </ul>
+      ${pares}
+      ${perfil.pares.length === 1 ? linha("Intervalo", sel("i-pausa", perfil.pausa, "Sem coluna de intervalo")) : ""}
+      ${linha("Observação", sel("i-obs", perfil.observacao, "Sem coluna de observação"))}
+      ${perfil.pares.length > 1 ? `<div class="linha alta">
+        <div class="cresce pilha-v">
+          <span class="lbl-forte">Horários vazios com 00:00</span>
+          <span class="dica">Nos dias do mês, campo sem horário é gravado como 00:00</span>
+        </div>
+        <button class="interruptor" data-acao="i-zerar" role="switch" aria-checked="${importacao.zerar ?? /ngc/i.test(nome)}" aria-label="Preencher horários vazios com 00:00"><span></span></button>
+      </div>` : ""}
+      <div class="pilha" style="margin-top:16px">
+        <button class="primario" data-acao="confirmar-modelo">Usar esta planilha</button>
+        <button class="secundario" data-acao="fechar">Cancelar</button>
+      </div>
+    </div>`);
+}
+
+// Id do cliente: o antigo (comau, gme, ngc) quando o nome bate e está livre; senão, um id novo.
+function idParaNome(nome) {
+  const antigo = Object.keys(NOMES_ANTIGOS).find((id) => NOMES_ANTIGOS[id].toLowerCase() === nome.toLowerCase());
+  if (antigo && !modelos[antigo]) return antigo;
+  let id = semAcento(nome).replace(/[^a-z0-9]+/g, "").slice(0, 16) || "cliente";
+  if (id === "comau" || id === "gme" || id === "ngc" || modelos[id]) id = `${id}${Date.now().toString(36).slice(-4)}`;
+  return id;
+}
+
+function confirmarModelo() {
+  if (!importacao) return fecharDialogo();
+  const { arquivo, buffer, pl, perfil, idTrocar } = importacao;
+  const nome = ($("#i-nome").value.trim() || sugestaoNome(arquivo)).toUpperCase();
+  perfil.pares.forEach((p, i) => { p.entrada = $(`#i-p${i}-e`).value; p.saida = $(`#i-p${i}-s`).value; });
+  if ($("#i-pausa")) perfil.pausa = $("#i-pausa").value || null;
+  if ($("#i-obs")) perfil.observacao = $("#i-obs").value || null;
+  const zerar = $('[data-acao="i-zerar"]')?.getAttribute("aria-checked") === "true";
+  const id = idTrocar || clientesComModelo().find((c) => nomeCliente(c).toLowerCase() === nome.toLowerCase()) || idParaNome(nome);
+  const anterior = modelos[id];
+  const novo = {
+    nome, arquivo, importadoEm: new Date().toISOString(), base64: paraBase64(buffer), perfil,
+    funcionario: valorCelula(pl, perfil.funcionario?.ref).split("/")[0].trim(),
+    listas: anterior?.listas || {}, zerarVazios: zerar,
+  };
+  try { guardarModelo(id, novo); } catch {
     return mostrarErro("Não foi possível salvar o modelo", "O armazenamento do aparelho está cheio ou bloqueado. Libere espaço e tente novamente.");
   }
-  modelos[lido.tipo] = novo;
-  ui.cliente = lido.tipo;
-  dados.config.cliente = lido.tipo;
-  // O centro de custo padrão começa no mais usado do modelo e depois pode ser trocado em Ajustes.
-  if (lido.centroMaisUsado && !lido.centros.includes(dados.config.centroPadrao)) dados.config.centroPadrao = lido.centroMaisUsado;
+  importacao = null;
+  ui.cliente = id;
+  dados.config.cliente = id;
   salvar();
   pedirPersistencia();
-  avisar(`Modelo ${NOME_CLIENTE[lido.tipo]} configurado`);
+  fecharDialogo();
+  avisar(`Planilha ${nome} configurada`);
+  form = formNovo();
+  render();
+}
+
+function removerModelo(id) {
+  const qtd = Object.values(dados.registros).filter((r) => r.cliente === id).length;
+  if (!confirm(`Remover a planilha ${nomeCliente(id)} deste aparelho?${qtd ? ` Os ${qtd} pontos dela continuam salvos e voltam a aparecer se você importar a planilha de novo.` : ""}`)) return;
+  try { localStorage.removeItem(chaveModelo(id)); } catch { /* segue */ }
+  delete modelos[id];
+  if (ui.cliente === id) { ui.cliente = clienteInicial(); dados.config.cliente = ui.cliente; salvar({ alterou: false }); }
+  form = formNovo();
+  avisar("Planilha removida");
   render();
 }
 
 async function gerar() {
   const { ano, mes } = ui;
   const info = modelos[ui.cliente];
-  if (!info) {
+  if (!info?.perfil) {
     return abrirDialogo(`<div class="folha">
         <h2>Escolha o modelo da planilha</h2>
-        <p class="sub-folha">Selecione no app Arquivos uma planilha de horas de qualquer mês (COMAU, GME ou NGC). Ela fica guardada só neste aparelho e serve de base para as próximas.</p>
+        <p class="sub-folha">Selecione no app Arquivos uma planilha de horas de qualquer mês, do cliente ${esc(nomeCliente(ui.cliente))}. O app analisa a planilha, mostra o que entendeu e ela fica guardada só neste aparelho.</p>
         <div class="pilha">
-          <button class="primario" data-acao="modelo">Escolher planilha modelo</button>
+          <button class="primario" data-acao="modelo" data-id="${esc(ui.cliente)}">Escolher planilha modelo</button>
           <button class="secundario" data-acao="fechar">Agora não</button>
         </div>
       </div>`);
@@ -629,14 +763,12 @@ async function gerar() {
   botao.disabled = true;
   botao.textContent = "Gerando…";
   try {
-    const tipo = ui.cliente;
     const doMes = registrosDoMes(ano, mes);
-    const r = await gerarPlanilha(window.JSZip, deBase64(info.base64), {
-      tipo, ano, mes, centroPadrao: centroPadrao(), commessaPadrao: dados.config.commessaPadrao, commessasExtras: dados.config.commessasExtras,
-      // Na GME e na NGC, o fim de um turno do mês anterior pode cair no dia 1, por isso vão todos os registros do cliente.
-      registros: tipo === "comau" ? doMes : Object.values(dados.registros).filter((x) => x.cliente === tipo),
+    const r = await gerarComPerfil(window.JSZip, deBase64(info.base64), {
+      ano, mes, perfil: info.perfil, zerarVazios: !!info.zerarVazios, listas: listasParaGerar(ui.cliente),
+      registros: Object.values(dados.registros).filter((x) => x.cliente === ui.cliente),
     });
-    const arquivo = new File([r.arquivo], nomeArquivo(ano, mes, info.funcionario, tipo, r.extensao), { type: mimeDe(tipo, r) });
+    const arquivo = new File([r.arquivo], nomeGerado(info.arquivo, ano, mes, r.extensao), { type: mimeDe(r) });
     // O comprovante já fica pronto aqui: o iPhone só compartilha arquivos prontos no toque do botão.
     const comprovante = await criarComprovante(ano, mes);
     abrirDialogo(`<div class="folha">
@@ -700,12 +832,12 @@ async function gerarPorPeriodo() {
   const lista = Object.values(dados.registros).filter((r) => r.data >= de && r.data <= ate).sort((a, b) => a.data.localeCompare(b.data));
   if (!lista.length) return mostrarErro("Nada para gerar", `Não há pontos entre ${dataBR(de)} e ${dataBR(ate)}.`);
   // Cada cliente tem uma planilha diferente: um período com pontos de mais de um cliente não é gerado.
-  const clientes = CLIENTES.filter((c) => lista.some((r) => r.cliente === c));
+  const clientes = clientesConhecidos().filter((c) => lista.some((r) => r.cliente === c));
   if (clientes.length > 1)
-    return mostrarErro("Mais de um cliente no período", `Entre ${dataBR(de)} e ${dataBR(ate)} há pontos da ${listaNomes(clientes.map((c) => NOME_CLIENTE[c]))}. Como cada planilha é diferente, gere cada cliente separadamente: escolha um período que tenha pontos de um cliente só.`);
+    return mostrarErro("Mais de um cliente no período", `Entre ${dataBR(de)} e ${dataBR(ate)} há pontos da ${listaNomes(clientes.map((c) => nomeCliente(c)))}. Como cada planilha é diferente, gere cada cliente separadamente: escolha um período que tenha pontos de um cliente só.`);
   const cliente = clientes[0];
   const info = modelos[cliente];
-  if (!info) return mostrarErro("Modelo não escolhido", `Os pontos do período são da ${NOME_CLIENTE[cliente]}, mas o modelo da planilha dela ainda não foi escolhido. Escolha em Ajustes → Modelo da planilha.`);
+  if (!info?.perfil) return mostrarErro("Modelo não escolhido", `Os pontos do período são da ${nomeCliente(cliente)}, mas o modelo da planilha dela ainda não foi escolhido. Escolha em Ajustes → Planilhas dos clientes.`);
   if (ui.cliente !== cliente) { ui.cliente = cliente; dados.config.cliente = cliente; salvar({ alterou: false }); }
 
   const botao = $('[data-acao="gerar-periodo"]');
@@ -713,23 +845,21 @@ async function gerarPorPeriodo() {
   botao.textContent = "Gerando…";
   try {
     const periodo = { de, ate };
-    // Na GME e na NGC, o fim do turno da véspera pode cair no primeiro dia do período.
     const todos = Object.values(dados.registros).filter((x) => x.cliente === cliente);
     const arquivos = [];
     let horas = 0, diasLancados = 0;
     for (const { ano, mes } of mesesEntre(de, ate)) {
       const prefixo = `${ano}-${pad(mes)}-`;
       if (!lista.some((r) => r.data.startsWith(prefixo))) continue;
-      const r = await gerarPlanilha(window.JSZip, deBase64(info.base64), {
-        tipo: cliente, ano, mes, periodo, centroPadrao: centroPadrao(), commessaPadrao: dados.config.commessaPadrao, commessasExtras: dados.config.commessasExtras,
-        registros: cliente === "comau" ? lista : todos,
+      const r = await gerarComPerfil(window.JSZip, deBase64(info.base64), {
+        ano, mes, periodo, perfil: info.perfil, zerarVazios: !!info.zerarVazios, listas: listasParaGerar(cliente), registros: todos,
       });
       horas += r.totalHoras;
       diasLancados += r.dias;
       const fimMes = `${prefixo}${pad(new Date(ano, mes, 0).getDate())}`;
       const ini = de > `${prefixo}01` ? de : `${prefixo}01`, fim = ate < fimMes ? ate : fimMes;
-      const nome = nomeArquivo(ano, mes, info.funcionario, cliente, r.extensao).replace(/(\.\w+)$/, `_conferencia_${ini.slice(8)}a${fim.slice(8)}$1`);
-      arquivos.push(new File([r.arquivo], nome, { type: mimeDe(cliente, r) }));
+      const nome = nomeGerado(info.arquivo, ano, mes, r.extensao).replace(/(\.\w+)$/, `_conferencia_${ini.slice(8)}a${fim.slice(8)}$1`);
+      arquivos.push(new File([r.arquivo], nome, { type: mimeDe(r) }));
     }
     const comprovante = await criarComprovante(null, null, {
       lista, titulo: `${dataBR(de)} a ${dataBR(ate)}`,
@@ -740,7 +870,7 @@ async function gerarPorPeriodo() {
     abrirDialogo(`<div class="folha">
         <div class="icone-resultado ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
         <h2>${varias ? "Planilhas do período geradas" : "Planilha do período gerada"}</h2>
-        <p class="sub-folha">${NOME_CLIENTE[cliente]} · ${dataBR(de)} a ${dataBR(ate)}<br>${arquivos.map((a) => esc(a.name)).join("<br>")}<br>+ comprovante do período</p>
+        <p class="sub-folha">${esc(nomeCliente(cliente))} · ${dataBR(de)} a ${dataBR(ate)}<br>${arquivos.map((a) => esc(a.name)).join("<br>")}<br>+ comprovante do período</p>
         <div class="estatisticas" style="margin-bottom:20px">
           <div><span class="rotulo">Dias</span><span class="estat">${diasLancados}</span></div>
           <div><span class="rotulo">Horas</span><span class="estat">${fmtHM(Math.round(horas * 60))}</span></div>
@@ -794,37 +924,40 @@ async function criarComprovante(ano, mes, extra = {}) {
   const dois = variosClientes();
   const geradoEm = `${agora.toLocaleDateString("pt-BR")} às ${horaAgora()}`;
   const totais = { dias: completos.length, horas: fmtHM(completos.reduce((s, r) => s + minutosTrabalhados(r), 0)) };
-  const imagem = modeloNGC() ? await desenharComprovante({
-    // NGC: colunas como na planilha (manhã, tarde, noite e total), com o cabeçalho do cliente.
-    layout: "periodos", funcionario, titulo: tituloBase,
-    subtitulo: ["NGC", modelos.ngc?.clienteFinal, modelos.ngc?.local].filter(Boolean).join(" · "),
+  const nome = nomeCliente(ui.cliente);
+  const lista1 = listasDe()[0];
+  const imagem = modoPares() ? await desenharComprovante({
+    // Vários pares: colunas como na planilha (um por par e o total), com o cabeçalho do cliente.
+    layout: "periodos", funcionario, titulo: tituloBase, titulosPeriodos: Array.from({ length: nPares() }, (_, i) => rotuloPar(i).toUpperCase()),
+    subtitulo: [nome, modelos[ui.cliente]?.clienteFinal, modelos[ui.cliente]?.local].filter(Boolean).join(" · "),
     geradoEm, totais,
     linhas: lista.map((r) => {
       const d = dataDe(r.data);
       return {
         dia: pad(d.getDate()), semana: SEMANA[d.getDay()], mais1: viraDia(r),
-        // Como na planilha: os pares entrada/saída em sequência; batida sem par não conta e não aparece.
-        periodos: soValidos(r.periodos || periodosVazios()).map(([de, ate]) => (de || ate ? `${de || "—"}–${ate || "—"}` : "—")),
+        // Como na planilha: cada par na posição em que foi preenchido.
+        periodos: soValidos(periodosDoPonto(r, nPares())).map(([de, ate]) => (de || ate ? `${de || "—"}–${ate || "—"}` : "—")),
         horas: fmtHM(minutosTrabalhados(r)), obs: r.obs || "", semFim: false,
       };
     }),
   }) : await desenharComprovante({
     funcionario,
-    titulo: `${tituloBase}${dois ? ` · ${NOME_CLIENTE[ui.cliente]}` : ""}`,
-    coluna: modeloGME() ? "COMMESSA" : "EQUIPE",
+    titulo: `${tituloBase}${dois ? ` · ${nome}` : ""}`,
+    coluna: lista1 ? lista1.rotulo.toUpperCase().slice(0, 18) : "",
     geradoEm, totais,
     linhas: lista.map((r) => {
       const d = dataDe(r.data);
+      const v = lista1 ? valorLista(r, lista1) ?? padraoLista(lista1) : "";
       return {
         dia: pad(d.getDate()), semana: SEMANA[d.getDay()],
         faixa: `${r.inicio || "--:--"} – ${r.fim || "--:--"}`, mais1: viraDia(r),
         pausa: `${pausaDe(r)} min`, horas: fmtHM(minutosTrabalhados(r)), obs: r.obs || "", semFim: !r.fim,
-        opcao: modeloGME() ? (r.commessa ? rotuloCommessa(r.commessa) : "—") : (r.centro || centroPadrao() || "—").trim(),
+        opcao: v ? rotuloOpcao(lista1, v) : "—",
       };
     }),
   });
   const primeiro = funcionario.trim().split(/\s+/)[0];
-  const partes = ["Comprovante_Horas", primeiro, (dois || modeloNGC()) && NOME_CLIENTE[ui.cliente], ...(extra.nome ? [extra.nome] : [pad(mes), ano])].filter(Boolean);
+  const partes = ["Comprovante_Horas", primeiro, (dois || modoPares()) && nome.replace(/\s+/g, "-"), ...(extra.nome ? [extra.nome] : [pad(mes), ano])].filter(Boolean);
   return new File([imagem], `${partes.join("_")}.png`, { type: "image/png" });
 }
 
@@ -855,14 +988,35 @@ async function gerarSoComprovante() {
   }
 }
 
-// Modelo da GME guardado antes de existir a lista de commessas: lê a tabela do arquivo guardado.
-async function completarModelos() {
-  const m = modelos.gme;
-  if (!m || m.commessas) return;
-  try {
-    m.commessas = (await lerModelo(window.JSZip, deBase64(m.base64), m.arquivo)).commessas;
-    localStorage.setItem(CHAVE_MODELO_GME, JSON.stringify(m));
-  } catch { /* sem a lista, a commessa continua sendo digitada */ }
+// Modelos guardados antes do adaptador: o app analisa o arquivo guardado uma vez e passa a usar o perfil.
+// Os padrões e itens adicionados (centro de custo da COMAU, commessa da GME) vão para a lista certa.
+function migrarListas(id, perfil) {
+  const c = dados.config, out = {};
+  for (const ls of perfil.listas) {
+    const rot = semAcento(ls.rotulo);
+    if (/centro|projeto/.test(rot) && (id === "comau" || c.centrosExtras?.length) && !out.centro)
+      out[ls.col] = { padrao: c.centroPadrao || undefined, extras: (c.centrosExtras || []).map((x) => ({ codigo: x, linha: "" })) };
+    if (/commessa|comessa/.test(rot))
+      out[ls.col] = { padrao: c.commessaPadrao || undefined, extras: c.commessasExtras || [] };
+  }
+  return out;
+}
+
+async function prepararModelos() {
+  let mudou = false;
+  for (const id of clientesComModelo()) {
+    const m = modelos[id];
+    if (m.perfil) continue;
+    try {
+      m.perfil = analisar(await lerPlanilha(window.JSZip, deBase64(m.base64)));
+      m.nome = m.nome || NOMES_ANTIGOS[id] || id.toUpperCase();
+      if (m.zerarVazios === undefined) m.zerarVazios = id === "ngc";
+      m.listas = m.listas || migrarListas(id, m.perfil);
+      localStorage.setItem(chaveModelo(id), JSON.stringify(m));
+      mudou = true;
+    } catch { /* sem perfil, a tela usa início, fim e pausa; a planilha pede um modelo novo ao gerar */ }
+  }
+  return mudou;
 }
 
 function escolherArquivo(aceita) {
@@ -881,43 +1035,55 @@ function telaAjustes() {
   const tema = temaEscolhido();
   const opcaoTema = (v, rotulo) => `<button data-acao="tema" data-valor="${v}" aria-pressed="${tema === v}">${rotulo}</button>`;
   const ultimo = c.ultimoBackup ? new Date(c.ultimoBackup).toLocaleDateString("pt-BR") : "nunca";
-  const linhaModelo = (tipo) => {
-    const m = modelos[tipo];
+  const linhaModelo = (id) => {
+    const m = modelos[id];
     return `<div class="linha alta">
       <div class="cresce pilha-v">
-        <span class="lbl-forte">Planilha ${NOME_CLIENTE[tipo]}</span>
-        <span class="dica reticencias">${m ? esc(m.arquivo) : "Nenhum modelo escolhido"}</span>
+        <span class="lbl-forte">${esc(nomeCliente(id))}</span>
+        <span class="dica reticencias">${esc(m.arquivo)}</span>
       </div>
-      <button class="link" data-acao="modelo">${m ? "Trocar" : "Escolher"}</button>
+      <button class="link" data-acao="modelo" data-id="${esc(id)}">Trocar</button>
+      <button class="link perigo" data-acao="remover-modelo" data-id="${esc(id)}">Remover</button>
     </div>`;
   };
+  const m = modelos[ui.cliente];
+  const titulo = `Novos registros${variosClientes() ? ` · ${esc(nomeCliente(ui.cliente))}` : ""}`;
+  const padroes = [
+    ...listasDe().map((ls) => `<div class="linha empilhada">
+      <span class="lbl-forte">${esc(ls.rotulo)} padrão</span>
+      ${campoLista(ls, `a-lista-${ls.col}`, padraoLista(ls), `${ls.rotulo} padrão`)}
+    </div>`),
+    !modoPares() && temColunaPausa() ? `<div class="linha alta">
+      <div class="cresce pilha-v">
+        <span class="lbl-forte">Pausa de 60 min por padrão</span>
+        <span class="dica">Desmarque se costuma não fazer pausa</span>
+      </div>
+      <button class="interruptor" data-acao="pausa-padrao" role="switch" aria-checked="${c.jantarPadrao}" aria-label="Pausa de 60 minutos por padrão"><span></span></button>
+    </div>` : "",
+    modoPares() && m ? `<div class="linha alta">
+      <div class="cresce pilha-v">
+        <span class="lbl-forte">Horários vazios com 00:00</span>
+        <span class="dica">Na planilha, campo sem horário é gravado como 00:00</span>
+      </div>
+      <button class="interruptor" data-acao="zerar-vazios" role="switch" aria-checked="${!!m.zerarVazios}" aria-label="Preencher horários vazios com 00:00"><span></span></button>
+    </div>` : "",
+  ].join("");
   return `<h2 class="secao">Aparência</h2>
     <div class="linha">
       <span class="lbl-forte">Tema</span>
       <div class="seg" role="group" aria-label="Tema">${opcaoTema("auto", "Auto")}${opcaoTema("light", "Claro")}${opcaoTema("dark", "Escuro")}</div>
     </div>
 
-    ${modeloNGC() ? "" : `<h2 class="secao">Novos registros${variosClientes() ? ` · ${NOME_CLIENTE[ui.cliente]}` : ""}</h2>`}
-    ${modeloGME() ? `<div class="linha empilhada">
-      <span class="lbl-forte">Commessa padrão</span>
-      ${campoCommessa("a-commessa", c.commessaPadrao, "Commessa padrão")}
-    </div>` : modeloNGC() ? "" : `${modelos.comau ? `<div class="linha empilhada">
-      <span class="lbl-forte">Centro de custo padrão</span>
-      ${campoCentro("a-centro", centroPadrao(), "Centro de custo padrão")}
-    </div>` : ""}<div class="linha alta">
-      <div class="cresce pilha-v">
-        <span class="lbl-forte">Pausa de 60 min por padrão</span>
-        <span class="dica">Desmarque se costuma não jantar</span>
-      </div>
-      <button class="interruptor" data-acao="pausa-padrao" role="switch" aria-checked="${c.jantarPadrao}" aria-label="Pausa de 60 minutos por padrão"><span></span></button>
-    </div>`}
-    ${secaoLista()}
+    ${padroes ? `<h2 class="secao">${titulo}</h2>${padroes}` : ""}
+    ${listasDe().filter((ls) => ls.origem).map(secaoLista).join("")}
 
-    <h2 class="secao">Modelo da planilha</h2>
-    ${linhaModelo("comau")}
-    ${linhaModelo("gme")}
-    ${linhaModelo("ngc")}
-    <p class="dica" style="margin:10px 0 0">Qualquer planilha já feita serve. Arquivo com GME ou NGC no nome vira o modelo desse cliente. Fica só neste aparelho.</p>
+    <h2 class="secao">Planilhas dos clientes</h2>
+    ${clientesComModelo().map(linhaModelo).join("")}
+    <div class="linha">
+      <span class="lbl-forte cresce">${clientesComModelo().length ? "Adicionar planilha de outro cliente" : "Escolher a planilha modelo"}</span>
+      <button class="link" data-acao="modelo">Escolher</button>
+    </div>
+    <p class="dica" style="margin:10px 0 0">Qualquer planilha de horas já feita serve: o app analisa e mostra o que entendeu antes de usar. Fica só neste aparelho.</p>
 
     <h2 class="secao">Backup</h2>
     <div class="linha alta">
@@ -949,70 +1115,57 @@ function telaAjustes() {
     <p class="estado" style="text-align:center;margin-top:28px">Ponto Automisa${versaoApp ? ` · versão ${versaoApp}` : ""} · ${Object.keys(dados.registros).length} dias registrados</p>`;
 }
 
-// ---------- Centros de custo (COMAU) e commessas (GME) adicionados à mão ----------
-// Ficam nos ajustes (e no backup), valem para todos os meses e entram na legenda da planilha gerada.
-function secaoLista() {
-  const centro = !modeloGME() && !modeloNGC() && modelos.comau;
-  if (!centro && !modeloGME()) return "";
-  const tipo = centro ? "centro" : "commessa";
-  const extras = centro ? dados.config.centrosExtras || [] : dados.config.commessasExtras || [];
-  const doModelo = centro ? modelos.comau.centros.length : modelos.gme?.commessas?.length || 0;
-  const linhas = extras.map((item) => {
-    const valor = centro ? item : item.codigo;
-    const rotulo = centro ? item : rotuloCommessa(item.codigo);
-    return `<div class="linha"><span class="lbl cresce">${esc(rotulo)}</span>
-      <button class="link perigo" data-acao="remover-item" data-tipo="${tipo}" data-valor="${esc(valor)}">Remover</button></div>`;
-  }).join("");
-  return `<h2 class="secao">${centro ? "Centros de custo" : "Commessas"}</h2>
+// ---------- Itens adicionados à mão nas listas (centro de custo, commessa...) ----------
+// Ficam no modelo do cliente (e no backup), valem para todos os meses e entram na lista da planilha gerada.
+function secaoLista(ls) {
+  const extras = confLista(ls).extras || [];
+  const linhas = extras.map((item) => `<div class="linha"><span class="lbl cresce">${esc(rotuloOpcao(ls, item.codigo))}</span>
+      <button class="link perigo" data-acao="remover-item" data-col="${ls.col}" data-valor="${esc(item.codigo)}">Remover</button></div>`).join("");
+  return `<h2 class="secao">${esc(ls.rotulo)}</h2>
     ${linhas}
     <div class="linha alta">
       <div class="cresce pilha-v">
-        <span class="lbl-forte">Adicionar ${centro ? "centro de custo" : "commessa"}</span>
-        <span class="dica">${doModelo} do modelo${extras.length ? ` · ${extras.length} adicionad${centro ? "o" : "a"}${extras.length > 1 ? "s" : ""} aqui` : ""}</span>
+        <span class="lbl-forte">Adicionar ${esc(ls.rotulo.toLowerCase())}</span>
+        <span class="dica">${ls.opcoes.length} da planilha${extras.length ? ` · ${extras.length} adicionado${extras.length > 1 ? "s" : ""} aqui` : ""}</span>
       </div>
-      <button class="link" data-acao="novo-item" data-tipo="${tipo}">Adicionar</button>
+      <button class="link" data-acao="novo-item" data-col="${ls.col}">Adicionar</button>
     </div>`;
 }
 
+const listaPorCol = (col) => listasDe().find((ls) => ls.col === col);
+
 // destino: id do campo de seleção que pediu o item novo (ele passa a mostrar o item criado).
-function abrirNovoItem(tipo, destino = "") {
-  const centro = tipo === "centro";
+function abrirNovoItem(col, destino = "") {
+  const ls = listaPorCol(col);
+  if (!ls) return;
   abrirDialogo(`<div class="folha">
-      <h2>${centro ? "Novo centro de custo" : "Nova commessa"}</h2>
-      <p class="sub-folha">Fica salvo neste aparelho e aparece na lista ${centro ? "da COMAU" : "da GME"}. Na planilha gerada, entra também na ${centro ? "legenda de projetos" : "tabela de commessas"}.</p>
-      ${centro
-        ? `<input id="n-nome" class="campo-texto" maxlength="40" autocomplete="off" placeholder="Ex.: PROJETO 300" aria-label="Nome do centro de custo">`
-        : `<input id="n-codigo" class="campo-texto" maxlength="12" inputmode="numeric" autocomplete="off" placeholder="Número da commessa (ex.: 450)" aria-label="Número da commessa">
-           <input id="n-linha" class="campo-texto" maxlength="20" autocomplete="off" placeholder="Linha (opcional, ex.: PAN)" aria-label="Linha da commessa">`}
+      <h2>Adicionar ${esc(ls.rotulo.toLowerCase())}</h2>
+      <p class="sub-folha">Fica salvo neste aparelho e aparece na lista da ${esc(nomeCliente(ui.cliente))}. Na planilha gerada, entra também na lista da própria planilha.</p>
+      <input id="n-codigo" class="campo-texto" maxlength="40" autocomplete="off" placeholder="${esc(ls.rotulo)}" aria-label="${esc(ls.rotulo)}">
+      ${ls.origem?.descricao ? `<input id="n-linha" class="campo-texto" maxlength="30" autocomplete="off" placeholder="Descrição (opcional)" aria-label="Descrição">` : ""}
       <div class="pilha" style="margin-top:18px">
-        <button class="primario" data-acao="salvar-item" data-tipo="${tipo}" data-destino="${esc(destino)}">Adicionar</button>
+        <button class="primario" data-acao="salvar-item" data-col="${col}" data-destino="${esc(destino)}">Adicionar</button>
         <button class="secundario" data-acao="fechar">Cancelar</button>
       </div>
     </div>`);
 }
 
-function salvarItem(tipo, destino) {
-  const c = dados.config;
-  let novo;
-  if (tipo === "centro") {
-    novo = $("#n-nome").value.trim().replace(/\s+/g, " ").toUpperCase();
-    if (!novo) return mostrarErro("Centro de custo vazio", "Digite o nome do centro de custo.");
-    if (listaCentros().some((x) => x.trim().toUpperCase() === novo)) return mostrarErro("Centro de custo repetido", `"${novo}" já está na lista.`);
-    c.centrosExtras = [...(c.centrosExtras || []), novo];
-  } else {
-    novo = $("#n-codigo").value.trim().toUpperCase();
-    const linha = $("#n-linha").value.trim().toUpperCase();
-    if (!novo) return mostrarErro("Commessa vazia", "Digite o número da commessa.");
-    if (listaCommessas().some((x) => x.codigo === novo)) return mostrarErro("Commessa repetida", `A commessa ${novo} já está na lista.`);
-    c.commessasExtras = [...(c.commessasExtras || []), { codigo: novo, linha }];
-  }
-  if (!salvar()) return;
+function salvarItem(col, destino) {
+  const ls = listaPorCol(col), m = modelos[ui.cliente];
+  if (!ls || !m) return fecharDialogo();
+  const novo = $("#n-codigo").value.trim().replace(/\s+/g, " ").toUpperCase();
+  const linha = ($("#n-linha")?.value || "").trim().toUpperCase();
+  if (!novo) return mostrarErro("Campo vazio", `Digite o ${ls.rotulo.toLowerCase()}.`);
+  if (opcoesLista(ls).some((x) => x.codigo.trim().toUpperCase() === novo)) return mostrarErro("Item repetido", `"${novo}" já está na lista.`);
+  m.listas = m.listas || {};
+  m.listas[col] = { ...(m.listas[col] || {}), extras: [...(m.listas[col]?.extras || []), { codigo: novo, linha }] };
+  try { guardarModelo(ui.cliente, m); } catch { return mostrarErro("Não foi possível salvar", "O armazenamento do aparelho está cheio ou bloqueado."); }
   fecharDialogo();
-  avisar(tipo === "centro" ? "Centro de custo adicionado" : "Commessa adicionada");
+  avisar(`${ls.rotulo} adicionado`);
   // Já deixa o item novo escolhido no campo que pediu (o resto do que foi digitado continua).
   if (destino.startsWith("f-") && ui.aba === "registrar") {
     lerFormulario();
-    form[tipo === "centro" ? "centro" : "commessa"] = novo;
+    form.listas = { ...(form.listas || {}), [col]: novo };
     form.alterado = true;
     render();
   } else {
@@ -1022,21 +1175,21 @@ function salvarItem(tipo, destino) {
   }
 }
 
-function removerItem(tipo, valor) {
-  const c = dados.config;
-  const rotulo = tipo === "centro" ? `o centro de custo "${valor}"` : `a commessa ${rotuloCommessa(valor)}`;
-  if (!confirm(`Remover ${rotulo} da lista? Os pontos que já usam continuam com ele.`)) return;
-  if (tipo === "centro") c.centrosExtras = (c.centrosExtras || []).filter((x) => x !== valor);
-  else c.commessasExtras = (c.commessasExtras || []).filter((x) => x.codigo !== valor);
-  if (salvar()) { avisar("Removido da lista"); render(); }
+function removerItem(col, valor) {
+  const ls = listaPorCol(col), m = modelos[ui.cliente];
+  if (!ls || !m) return;
+  if (!confirm(`Remover "${rotuloOpcao(ls, valor)}" da lista? Os pontos que já usam continuam com ele.`)) return;
+  m.listas[col].extras = (m.listas[col].extras || []).filter((x) => x.codigo !== valor);
+  try { guardarModelo(ui.cliente, m); avisar("Removido da lista"); render(); } catch { /* segue */ }
 }
 
-function salvarAjustes() {
-  const commessa = $("#a-commessa");
-  if (commessa) dados.config.commessaPadrao = commessa.value.trim();
-  const centro = $("#a-centro");
-  if (centro) dados.config.centroPadrao = centro.value;
-  return salvar();
+// Padrões das listas em Ajustes: salvam sozinhos ao escolher.
+function salvarAjustes(el) {
+  const m = modelos[ui.cliente];
+  if (!m) return false;
+  m.listas = m.listas || {};
+  m.listas[el.dataset.col] = { ...(m.listas[el.dataset.col] || {}), padrao: el.value };
+  try { guardarModelo(ui.cliente, m); return true; } catch { return false; }
 }
 
 async function fazerBackup({ trocarPasta = false } = {}) {
@@ -1221,15 +1374,14 @@ async function restaurarBackup() {
   const dataBackup = lido.exportadoEm || null;
   dados = { registros: normalizarRegistros(lido.registros), config: { ...semPreco({ ...PADRAO.config, ...lido.config }), ultimoBackup: dataBackup, alteradoEm: dataBackup, pastaBackup: null, pastaFalhou: false } };
   // Backups antigos trazem um único modelo, no campo "modelo".
-  const doBackup = lido.modelos || (lido.modelo ? { [ehNGC(lido.modelo.arquivo) ? "ngc" : ehGME(lido.modelo.arquivo) ? "gme" : "comau"]: lido.modelo } : {});
-  for (const [tipo, m] of Object.entries(doBackup)) {
-    if (!m?.base64) continue;
-    if (!CHAVES_MODELO[tipo]) continue;
-    try { localStorage.setItem(CHAVES_MODELO[tipo], JSON.stringify(m)); modelos[tipo] = m; } catch { /* registros restaurados mesmo assim */ }
+  const doBackup = lido.modelos || (lido.modelo ? { [/ngc/i.test(lido.modelo.arquivo) ? "ngc" : /gme/i.test(lido.modelo.arquivo) ? "gme" : "comau"]: lido.modelo } : {});
+  for (const [id, m] of Object.entries(doBackup)) {
+    if (!m?.base64 || !/^[a-z0-9]+$/.test(id)) continue;
+    try { guardarModelo(id, m); } catch { /* registros restaurados mesmo assim */ }
   }
   ui.cliente = clienteInicial();
   if (salvar({ alterou: false })) avisar(`${qtd} dias restaurados`);
-  await completarModelos();
+  await prepararModelos();
   form = formNovo();
   render();
 }
@@ -1266,7 +1418,7 @@ function mostrarInfo(titulo, mensagem) {
     </div>`);
 }
 
-const mensagemDe = (e) => e instanceof ErroPlanilha ? e.message : `Erro inesperado: ${e.message || e}`;
+const mensagemDe = (e) => (e instanceof ErroPlanilha || e instanceof ErroAdaptador || e instanceof ErroGeracao ? e.message : `Erro inesperado: ${e.message || e}`);
 
 let avisoTimer;
 function avisar(texto) {
@@ -1306,10 +1458,14 @@ document.addEventListener("click", (e) => {
     "alternar-tema": () => escolherTema(temaEfetivo() === "dark" ? "light" : "dark"),
     tema: () => escolherTema(alvo.dataset.valor),
     "pausa-padrao": () => { dados.config.jantarPadrao = !dados.config.jantarPadrao; if (salvar()) render(); },
-    "novo-item": () => abrirNovoItem(alvo.dataset.tipo),
-    "salvar-item": () => salvarItem(alvo.dataset.tipo, alvo.dataset.destino || ""),
-    "remover-item": () => removerItem(alvo.dataset.tipo, alvo.dataset.valor),
-    modelo: () => { fecharDialogo(); escolherModelo(); }, backup: () => { if (usaPasta() && !dados.config.pastaBackup) guiaBackup(); else fazerBackup(); }, "backup-guia": () => fazerBackup(), "backup-trocar-pasta": () => fazerBackup({ trocarPasta: true }), restaurar: () => { fecharDialogo(); restaurarBackup(); }, fechar: fecharDialogo,
+    "novo-item": () => abrirNovoItem(alvo.dataset.col),
+    "salvar-item": () => salvarItem(alvo.dataset.col, alvo.dataset.destino || ""),
+    "remover-item": () => removerItem(alvo.dataset.col, alvo.dataset.valor),
+    "confirmar-modelo": confirmarModelo,
+    "remover-modelo": () => removerModelo(alvo.dataset.id),
+    "i-zerar": () => { const v = alvo.getAttribute("aria-checked") !== "true"; alvo.setAttribute("aria-checked", String(v)); if (importacao) importacao.zerar = v; },
+    "zerar-vazios": () => { const m = modelos[ui.cliente]; if (!m) return; m.zerarVazios = !m.zerarVazios; try { guardarModelo(ui.cliente, m); } catch { /* segue */ } render(); },
+    modelo: () => { fecharDialogo(); escolherModelo(alvo.dataset.id || null); }, backup: () => { if (usaPasta() && !dados.config.pastaBackup) guiaBackup(); else fazerBackup(); }, "backup-guia": () => fazerBackup(), "backup-trocar-pasta": () => fazerBackup({ trocarPasta: true }), restaurar: () => { fecharDialogo(); restaurarBackup(); }, fechar: fecharDialogo,
     "backup-ativar": () => definirLembreteBackup(true),
     "backup-recusar": () => definirLembreteBackup(false),
     "backup-adiar": () => { backupAdiadoAte = Date.now() + ADIAMENTO_BACKUP; atualizarFaixaBackup(); },
@@ -1321,7 +1477,7 @@ document.addEventListener("click", (e) => {
       ui.cliente = cliente; dados.config.cliente = cliente; salvar();
       form = formNovo(data);
       fecharDialogo(); render();
-      avisar(`Novo ponto da ${NOME_CLIENTE[cliente]} em ${curta(data)}`);
+      avisar(`Novo ponto da ${nomeCliente(cliente)} em ${curta(data)}`);
     },
     "como-fechar": comoFecharApp,
   };
@@ -1341,14 +1497,14 @@ document.addEventListener("input", (e) => {
   atualizarCalculo();
 });
 document.addEventListener("change", (e) => {
-  // "+ Adicionar…" na lista de centro de custo ou commessa: volta à opção anterior e abre o cadastro.
+  // "+ Adicionar…" numa lista: volta à opção anterior e abre o cadastro.
   if (e.target.tagName === "SELECT" && e.target.value === NOVO_ITEM) {
     e.target.value = e.target.dataset.atual || "";
-    return abrirNovoItem(/centro/.test(e.target.id) ? "centro" : "commessa", e.target.id);
+    return abrirNovoItem(e.target.dataset.col, e.target.id);
   }
   if (e.target.tagName === "SELECT" && "atual" in e.target.dataset) e.target.dataset.atual = e.target.value;
   // Padrões de Ajustes: salvam sozinhos ao escolher (sem botão Salvar).
-  if (e.target.id === "a-centro" || e.target.id === "a-commessa") { if (salvarAjustes()) avisar("Padrão salvo"); return; }
+  if (e.target.id?.startsWith("a-lista-")) { if (salvarAjustes(e.target)) avisar("Padrão salvo"); return; }
   if (ui.aba !== "registrar") return;
   if (e.target.id === "f-data") return escolherData(e.target.value);
   if (e.target.classList?.contains("hora")) completarHora(e.target);
@@ -1450,4 +1606,5 @@ if (!/github\.io$/.test(location.hostname)) {
 }
 aplicarTema();
 navegar("registrar");
-completarModelos().then(() => { if (!form.alterado && ui.aba === "registrar") navegar("registrar"); });
+// Modelos antigos são analisados uma vez (alguns instantes) e a tela passa a seguir a planilha de cada cliente.
+prepararModelos().then((mudou) => { if (mudou && !form.alterado) navegar(ui.aba); });

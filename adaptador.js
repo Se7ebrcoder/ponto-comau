@@ -242,7 +242,16 @@ export function analisar(pl) {
   const funcionario = acharRotulo(pl, cel, maxCol, lin1, /funcionario|colaborador/) || acharRotulo(pl, cel, maxCol, lin1, /\bnome\b/);
 
   // 8. Opções de cada lista: da validação (lista escrita ou intervalo da planilha) ou de uma tabela com o mesmo nome.
-  for (const ls of listas) ls.opcoes = opcoesDaLista(ls, pl, cel, lin1, linFim);
+  for (const ls of listas) {
+    ls.opcoes = opcoesDaLista(ls, pl, cel, lin1, linFim);
+    // Opção mais usada nos dias da planilha: sugestão de padrão para os pontos novos.
+    const usos = {};
+    for (let l = lin1; l <= linFim; l++) {
+      const v = cel(colNum(ls.col), l)?.v;
+      if (v !== null && v !== undefined && String(v).trim() && ls.opcoes.includes(String(v))) usos[String(v)] = (usos[String(v)] || 0) + 1;
+    }
+    ls.maisUsado = Object.entries(usos).sort((x, y) => y[1] - x[1])[0]?.[0] || ls.opcoes[0] || "";
+  }
 
   return {
     aba: pl.aba,
