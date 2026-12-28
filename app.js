@@ -370,11 +370,37 @@ function blocoPeriodos(f) {
       </div>`;
 }
 
+// Sem nenhuma planilha cadastrada: aviso fixo no topo da tela Registrar, com o botão de importar.
+const avisoSemPlanilha = () => (clientesComModelo().length ? "" : `<div class="cartao-convite">
+      <span class="lbl-forte">Nenhuma planilha cadastrada</span>
+      <span class="dica">Importe a planilha de horas do seu cliente para o app montar a tela de ponto e gerar a planilha do mês.</span>
+      <button class="primario" data-acao="modelo">Importar planilha</button>
+    </div>`);
+
+// Ao abrir o app sem planilha, pede para importar (uma vez por abertura; "Agora não" deixa só o aviso da tela).
+const CHAVE_BOAS_VINDAS = "ponto-comau.boas-vindas";
+function pedirPlanilhaSeFaltar({ sempre = false } = {}) {
+  if (clientesComModelo().length || $("#dialogo").open) return;
+  try {
+    if (!sempre && sessionStorage.getItem(CHAVE_BOAS_VINDAS)) return;
+    sessionStorage.setItem(CHAVE_BOAS_VINDAS, "1");
+  } catch { /* sem armazenamento da sessão: pede mesmo assim */ }
+  abrirDialogo(`<div class="folha">
+      <h2>Bem-vindo ao Ponto Automisa</h2>
+      <p class="sub-folha">Para começar, importe a planilha de horas do seu cliente (pode ser de qualquer mês). O app analisa a planilha e monta a tela de ponto igual a ela. Ela fica guardada só neste aparelho.</p>
+      <div class="pilha">
+        <button class="primario" data-acao="modelo">Importar planilha</button>
+        <button class="secundario" data-acao="restaurar">Já uso o app: restaurar um backup</button>
+        <button class="link mudo" style="width:100%;min-height:44px" data-acao="fechar">Agora não</button>
+      </div>
+    </div>`);
+}
+
 function telaRegistrar() {
   const f = form;
   const pares = modoPares();
   const comPausa = f.jantar || (f.almocoSaida && f.almocoVolta);
-  return `<div class="total">
+  return `${avisoSemPlanilha()}<div class="total">
       <span class="rotulo">Horas trabalhadas</span>
       <span class="grande" id="c-horas">00:00 h</span>
       <span class="rotulo num" id="c-sub">0 min</span>
@@ -745,6 +771,7 @@ function removerModelo(id) {
   form = formNovo();
   avisar("Planilha removida");
   render();
+  pedirPlanilhaSeFaltar({ sempre: true });
 }
 
 async function gerar() {
@@ -1608,4 +1635,4 @@ if (!/github\.io$/.test(location.hostname)) {
 aplicarTema();
 navegar("registrar");
 // Modelos antigos são analisados uma vez (alguns instantes) e a tela passa a seguir a planilha de cada cliente.
-prepararModelos().then((mudou) => { if (mudou && !form.alterado) navegar(ui.aba); });
+prepararModelos().then((mudou) => { if (mudou && !form.alterado) navegar(ui.aba); pedirPlanilhaSeFaltar(); });
