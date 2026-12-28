@@ -1555,7 +1555,11 @@ document.addEventListener("change", (e) => {
   if (e.target.id?.startsWith("f-")) { form.alterado = true; atualizarCalculo(); }
 });
 
-$("#dialogo").addEventListener("click", (e) => { if (e.target.id === "dialogo") fecharDialogo(); });
+// Toque no fundo escuro fecha a janela, mas só se o toque também começou no fundo: arrastar o mouse para
+// selecionar um texto e soltar fora do campo não fecha (antes fechava e perdia o que foi digitado).
+let toqueNoFundo = false;
+$("#dialogo").addEventListener("pointerdown", (e) => { toqueNoFundo = e.target.id === "dialogo"; });
+$("#dialogo").addEventListener("click", (e) => { if (e.target.id === "dialogo" && toqueNoFundo) fecharDialogo(); toqueNoFundo = false; });
 // Ao voltar para o app (ex.: no dia seguinte), recarrega o formulário se nada foi digitado.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
