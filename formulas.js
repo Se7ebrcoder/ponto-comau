@@ -271,6 +271,7 @@ function funcao(nome, args, ctx) {
       for (const l of linhas) { if (comparar(l[0], chave) <= 0) ult = l; else break; }
       return ult ? (ult[col - 1] ?? null) : erro("#N/A");
     }
+    case "CHOOSE": { const i = Math.trunc(num(a(0))); if (i < 1 || i >= args.length) return erro("#VALUE!"); return a(i); }
     case "TEXT": throw new NaoSuportado("TEXT");
     default: throw new NaoSuportado(`Função ${nome}`);
   }

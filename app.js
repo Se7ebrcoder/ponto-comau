@@ -201,7 +201,7 @@ function campoLista(ls, id, atual, rotulo) {
       ${opcaoHtml("", "—", valor)}
       ${lista.map((c) => opcaoHtml(c.codigo, rotuloOpcao(ls, c.codigo), valor)).join("")}
       ${conhecida ? "" : opcaoHtml(valor, valor, valor)}
-      ${ls.origem ? opcaoHtml(NOVO_ITEM, `+ Adicionar ${ls.rotulo.toLowerCase()}…`, "") : ""}
+      ${opcaoHtml(NOVO_ITEM, `+ Adicionar ${ls.rotulo.toLowerCase()}…`, "")}
     </select>`;
 }
 
@@ -1076,7 +1076,7 @@ function telaAjustes() {
     </div>
 
     ${padroes ? `<h2 class="secao">${titulo}</h2>${padroes}` : ""}
-    ${listasDe().filter((ls) => ls.origem).map(secaoLista).join("")}
+    ${listasDe().map(secaoLista).join("")}
 
     <h2 class="secao">Planilhas dos clientes</h2>
     ${clientesComModelo().map(linhaModelo).join("")}
@@ -1141,7 +1141,7 @@ function abrirNovoItem(col, destino = "") {
   if (!ls) return;
   abrirDialogo(`<div class="folha">
       <h2>Adicionar ${esc(ls.rotulo.toLowerCase())}</h2>
-      <p class="sub-folha">Fica salvo neste aparelho e aparece na lista da ${esc(nomeCliente(ui.cliente))}. Na planilha gerada, entra também na lista da própria planilha.</p>
+      <p class="sub-folha">Fica salvo neste aparelho e aparece na lista da ${esc(nomeCliente(ui.cliente))}.${ls.origem ? " Na planilha gerada, entra também na lista da própria planilha." : ""}</p>
       <input id="n-codigo" class="campo-texto" maxlength="40" autocomplete="off" placeholder="${esc(ls.rotulo)}" aria-label="${esc(ls.rotulo)}">
       ${ls.origem?.descricao ? `<input id="n-linha" class="campo-texto" maxlength="30" autocomplete="off" placeholder="Descrição (opcional)" aria-label="Descrição">` : ""}
       <div class="pilha" style="margin-top:18px">

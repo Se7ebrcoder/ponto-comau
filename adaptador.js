@@ -207,6 +207,12 @@ export function analisar(pl) {
     for (let k = niveis.length - 1; k >= 0 && !tipo; k--) tipo = classificar(sem(niveis.slice(k).join(" ")), !!sinal);
     if (dv && /^"?x\s*,\s*xx/i.test(dv.lista)) tipo = "virada";
     if (!tipo && dv && !sinal) tipo = "lista";
+    // Coluna com cabeçalho e texto escrito nos dias (sem fórmula nem horário), ex.: "Local": também é uma escolha.
+    if (!tipo && !sinal && !formatoHora && cabecalho[c] && c > colData) {
+      let texto = 0, formula = 0;
+      for (let l = lin1; l <= linFim; l++) { const x = cel(c, l); if (typeof x?.f === "string") formula++; else if (typeof x?.v === "string" && x.v.trim()) texto++; }
+      if (!formula && texto) tipo = "lista";
+    }
     // Sem cabeçalho: só é horário se a fórmula das horas usa a coluna (ou, sem fórmula, se tem formato de hora).
     if (!tipo && (sinal || (formatoHora && !colHoras))) tipo = sinal === "+" ? "saida" : "entrada";
     if (tipo === "virada") colVirada = c;
@@ -344,6 +350,8 @@ function acharMes(pl, primeiro, cel, maxCol, lin1) {
     return { tipo: "data", ref: rot.ref };
   }
   if (typeof primeiro?.v === "number" && primeiro.v === 1) return { tipo: "dia1", ref: null };
+  // Data do dia 1 escrita direto na primeira linha (as outras somam 1): ela mesma é o mês.
+  if (typeof primeiro?.v === "number" && primeiro.v > 365 && typeof primeiro.f !== "string") return { tipo: "data", ref: `${primeiro.col}${primeiro.lin}` };
   return null;
 }
 
@@ -381,7 +389,8 @@ function opcoesDaLista(ls, pl, cel, lin1, linFim) {
   // Sem validação: procura uma tabela fora do bloco com o mesmo nome no cabeçalho (ex.: "COMESSAS").
   const alvo = sem(ls.rotulo).replace(/s$/, "").replace(/mm/, "m");
   for (const x of pl.celulas.values()) {
-    if (typeof x.v !== "string" || (x.lin >= lin1 && x.lin <= linFim && x.col === ls.col)) continue;
+    // A própria coluna (cabeçalho e dias) não é tabela de opções.
+    if (typeof x.v !== "string" || x.col === ls.col) continue;
     const t = sem(x.v).replace(/s$/, "").replace(/mm/, "m");
     if (t !== alvo) continue;
     const out = [], descricoes = {};
@@ -402,5 +411,11 @@ function opcoesDaLista(ls, pl, cel, lin1, linFim) {
       return out;
     }
   }
-  return [];
+  // Sem tabela: as opções são os valores já escritos nos dias (sem repetir). Itens novos ficam só no app.
+  const vistos = [];
+  for (let l = lin1; l <= linFim; l++) {
+    const t = cel(colNum(ls.col), l)?.v;
+    if (t !== null && t !== undefined && String(t).trim() && String(t).trim() !== "--" && !vistos.includes(String(t).trim())) vistos.push(String(t).trim());
+  }
+  return vistos;
 }

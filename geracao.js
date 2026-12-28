@@ -281,6 +281,13 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
     return v || null;
   };
   const usados = {};
+  const padraoFixo = {};
+  for (const ls of perfil.listas) {
+    const vals = new Set();
+    let vazios = 0;
+    for (let l = L; l <= perfil.linhaFinal; l++) { const v = pl.celulas.get(`${ls.col}${l}`)?.v; if (v === null || v === undefined || v === "") vazios++; else vals.add(String(v)); }
+    padraoFixo[ls.col] = vals.size === 1 && vazios === 0;
+  }
 
   let total = 0;
   const linhasHoras = [];
@@ -299,7 +306,8 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
     if (perfil.virada) ws.valor(`${perfil.virada}${l}`, null, textos);
     if (perfil.observacao) ws.valor(`${perfil.observacao}${l}`, r?.obs ? r.obs : null, textos);
     for (const ls of perfil.listas) {
-      if (!r) { if (ls.origem || /commessa|comessa|centro|projeto/.test(sem(ls.rotulo))) ws.valor(`${ls.col}${l}`, null, textos); continue; }
+      // Dia sem ponto: a lista fica em branco, salvo quando o modelo traz o mesmo valor em todos os dias (padrão da planilha).
+      if (!r) { if (!padraoFixo[ls.col]) ws.valor(`${ls.col}${l}`, null, textos); continue; }
       const v = valorLista(r, ls);
       if (v === null) continue;
       (usados[ls.col] ||= new Set()).add(v);
