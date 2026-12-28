@@ -242,14 +242,32 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
   const L = perfil.linhaInicial, diasNoMes = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
   const dia1 = serial(ano, mes, 1);
 
-  // Mês (e ano, quando separado). Outras datas fixas do topo iguais ao mês antigo também mudam (ex.: "dez.-26").
-  if (perfil.mes?.tipo === "data" && perfil.mes.ref) {
-    const antigo = pl.celulas.get(perfil.mes.ref)?.v;
+  // ---------- Datas: a planilha inteira acompanha o mês gerado ----------
+  const cd = perfil.colData;
+  const valorData = (c) => (c && typeof c.f !== "string" && typeof c.v === "number" && c.v > 365 ? c.v : null);
+  // Mês do modelo: a 1ª data dos dias (ou a célula do mês) diz de que mês ele é.
+  const mesModelo = (() => {
+    const v = valorData(pl.celulas.get(`${cd}${L}`)) ?? (typeof pl.celulas.get(`${cd}${L}`)?.v === "number" && pl.celulas.get(`${cd}${L}`).v > 365 ? pl.celulas.get(`${cd}${L}`).v : null)
+      ?? (perfil.mes?.ref ? valorData(pl.celulas.get(perfil.mes.ref)) : null);
+    if (v === null) return null;
+    const d = new Date(BASE + Math.floor(v) * 86400000);
+    return { a: d.getUTCFullYear(), m: d.getUTCMonth() + 1 };
+  })();
+  // Toda data fixa da planilha (fora da coluna dos dias) que cai no mês do modelo vai para o mesmo dia do mês gerado
+  // (ex.: célula do mês, "dez.-26" no topo, data de emissão). Datas de outros meses ficam como estão.
+  const datasAtualizadas = [];
+  if (mesModelo) {
     for (const c of [...pl.celulas.values()]) {
-      if (c.lin < L && !c.f && typeof c.v === "number" && c.v === antigo && `${c.col}${c.lin}` !== perfil.mes.ref) ws.valor(`${c.col}${c.lin}`, dia1, textos);
+      const v = valorData(c);
+      if (v === null || c.fmt !== "data" || (c.col === cd && c.lin >= L && c.lin <= perfil.linhaFinal)) continue;
+      const d = new Date(BASE + Math.floor(v) * 86400000);
+      if (d.getUTCFullYear() !== mesModelo.a || d.getUTCMonth() + 1 !== mesModelo.m) continue;
+      ws.valor(`${c.col}${c.lin}`, serial(ano, mes, Math.min(d.getUTCDate(), diasNoMes)) + (v - Math.floor(v)), textos);
+      datasAtualizadas.push(`${c.col}${c.lin}`);
     }
-    ws.valor(perfil.mes.ref, dia1, textos);
-  } else if (perfil.mes?.tipo === "nome") {
+  }
+  if (perfil.mes?.tipo === "data" && perfil.mes.ref && !datasAtualizadas.includes(perfil.mes.ref)) ws.valor(perfil.mes.ref, dia1, textos);
+  else if (perfil.mes?.tipo === "nome") {
     const atual = String(pl.celulas.get(perfil.mes.ref)?.v || "");
     let nome = MESES[mes - 1];
     nome = atual === atual.toUpperCase() ? nome.toUpperCase() : nome[0].toUpperCase() + nome.slice(1);
@@ -257,12 +275,16 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
     if (perfil.mes.ano) ws.valor(perfil.mes.ano, ano, textos);
   }
 
-  // Datas digitadas como texto por cima das fórmulas voltam a ser fórmula (dia 1 = mês; os outros = anterior + 1).
-  const cd = perfil.colData;
+  // Coluna dos dias: datas digitadas como texto voltam a ser fórmula (dia 1 = mês; os outros = anterior + 1);
+  // datas escritas como número (sem fórmula) recebem as datas do mês gerado.
   const textoNaData = [L, L + 1, L + 2].some((l) => typeof pl.celulas.get(`${cd}${l}`)?.v === "string" && !pl.celulas.get(`${cd}${l}`)?.f);
   if (textoNaData) {
-    if (perfil.mes?.tipo === "data") ws.formula(`${cd}${L}`, perfil.mes.ref); else ws.valor(`${cd}${L}`, dia1, textos);
+    if (perfil.mes?.tipo === "data" && perfil.mes.ref !== `${cd}${L}`) ws.formula(`${cd}${L}`, perfil.mes.ref); else ws.valor(`${cd}${L}`, dia1, textos);
     for (let l = L + 1; l <= perfil.linhaFinal; l++) ws.formula(`${cd}${l}`, `${cd}${l - 1}+1`);
+  } else {
+    for (let l = L; l <= perfil.linhaFinal; l++) {
+      if (valorData(pl.celulas.get(`${cd}${l}`)) !== null) ws.valor(`${cd}${l}`, dia1 + (l - L), textos);
+    }
   }
 
   // Fórmula de horas "padrão" da linha (a do modelo, deslocada), para linhas em que ela foi apagada.
@@ -360,6 +382,32 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
   // Valores calculados de todas as fórmulas. Se alguma não pôde ser calculada, o Excel recalcula ao abrir.
   const { valores, naoSuportadas } = recalcular(pl.celulas);
   for (const [ref, v] of valores) ws.calculado(ref, v);
+
+  // Conferência: com tudo recalculado, as datas dos dias, o mês e o total precisam bater com os pontos.
+  // Se algo não bater, a planilha não é entregue (melhor avisar do que mandar errado).
+  const problemas = [];
+  const valorDe = (ref) => (valores.has(ref) ? valores.get(ref) : pl.celulas.get(ref)?.v ?? null);
+  const conferivel = (ref) => !naoSuportadas.has(ref);
+  const d1 = valorDe(`${cd}${L}`);
+  const modo = typeof d1 === "number" && d1 > 365 ? "data" : typeof d1 === "number" && d1 >= 1 && d1 <= 31 ? "dia" : null;
+  if (modo) {
+    for (let dia = 1; dia <= diasNoMes && L + dia - 1 <= perfil.linhaFinal; dia++) {
+      const ref = `${cd}${L + dia - 1}`;
+      const esperado = modo === "data" ? dia1 + dia - 1 : dia;
+      const v = valorDe(ref);
+      if (conferivel(ref) && !(typeof v === "number" && Math.abs(Math.floor(v) - esperado) < 1e-9)) { problemas.push(`a data do dia ${dia} (célula ${ref}) não ficou em ${pad(dia)}/${pad(mes)}/${ano}`); break; }
+    }
+  } else problemas.push(`não foi possível conferir as datas dos dias (coluna ${cd})`);
+  if (perfil.mes?.tipo === "data" && perfil.mes.ref && conferivel(perfil.mes.ref)) {
+    const v = valorDe(perfil.mes.ref);
+    if (!(typeof v === "number" && Math.floor(v) >= dia1 && Math.floor(v) < dia1 + diasNoMes)) problemas.push(`a célula do mês (${perfil.mes.ref}) não ficou em ${pad(mes)}/${ano}`);
+  }
+  if (perfil.total && conferivel(perfil.total.ref)) {
+    const t = valorDe(perfil.total.ref);
+    const ok = typeof t === "number" && [total / 60, total / MIN_DIA].some((x) => Math.abs(t - x) < 1e-6);
+    if (!ok) problemas.push(`o total do mês (célula ${perfil.total.ref}) deu ${typeof t === "number" ? Math.round(t * 100) / 100 : t}, mas os pontos somam ${Math.round(total / 6) / 10} h`);
+  }
+  if (problemas.length) throw new ErroGeracao(`A conferência da planilha encontrou diferenças: ${problemas.join("; ")}. Por segurança, a planilha não foi entregue. Tente importar a planilha modelo de novo em Ajustes.`);
 
   // Nome da aba com mês e ano (ex.: "OUTUBRO 2026") acompanha o mês gerado.
   let wb = await zip.file("xl/workbook.xml").async("string");

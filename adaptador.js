@@ -10,6 +10,8 @@ export const colLetra = (n) => { let s = ""; while (n > 0) { const r = (n - 1) %
 const partes = (ref) => { const m = ref.match(/^\$?([A-Z]+)\$?(\d+)$/); return m && { col: m[1], lin: Number(m[2]) }; };
 
 export class ErroAdaptador extends Error {}
+// Sobe a cada melhoria do detector: o app relê as planilhas já importadas (mantendo as correções do usuário).
+export const VERSAO_ADAPTADOR = 3;
 
 // ---------- leitura da planilha ----------
 const FMT_HORA = new Set([18, 19, 20, 21, 45, 46, 47]);
@@ -264,6 +266,7 @@ export function analisar(pl) {
   }
 
   return {
+    versao: VERSAO_ADAPTADOR,
     aba: pl.aba,
     caminho: pl.caminho,
     colData: colLetra(colData),

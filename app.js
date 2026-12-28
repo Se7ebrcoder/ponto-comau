@@ -1,5 +1,5 @@
 import { ErroPlanilha, minutosDe, pausaMinutos, trechosDosPeriodos, batidasNGC } from "./xlsm.js";
-import { lerPlanilha, analisar, ErroAdaptador } from "./adaptador.js";
+import { lerPlanilha, analisar, ErroAdaptador, VERSAO_ADAPTADOR } from "./adaptador.js";
 import { gerarComPerfil, nomeGerado, ErroGeracao } from "./geracao.js";
 import { desenharComprovante } from "./comprovante.js";
 
@@ -736,14 +736,19 @@ function confirmarModelo() {
   if (!importacao) return fecharDialogo();
   const { arquivo, buffer, pl, perfil, idTrocar } = importacao;
   const nome = ($("#i-nome").value.trim() || sugestaoNome(arquivo)).toUpperCase();
-  perfil.pares.forEach((p, i) => { p.entrada = $(`#i-p${i}-e`).value; p.saida = $(`#i-p${i}-s`).value; });
-  if ($("#i-pausa")) perfil.pausa = $("#i-pausa").value || null;
-  if ($("#i-obs")) perfil.observacao = $("#i-obs").value || null;
+  // Correções do usuário nas colunas: valem agora e são reaplicadas quando o app reler a planilha.
+  // Guarda só o que o usuário mudou (o resto segue o detector, que pode melhorar depois).
+  const ajustes = {};
+  const pares = perfil.pares.map((_, i) => ({ entrada: $(`#i-p${i}-e`).value, saida: $(`#i-p${i}-s`).value }));
+  if (pares.some((x, i) => x.entrada !== perfil.pares[i].entrada || x.saida !== perfil.pares[i].saida)) ajustes.pares = pares;
+  if ($("#i-pausa") && ($("#i-pausa").value || null) !== perfil.pausa) ajustes.pausa = $("#i-pausa").value || null;
+  if ($("#i-obs") && ($("#i-obs").value || null) !== perfil.observacao) ajustes.observacao = $("#i-obs").value || null;
+  aplicarAjustes(perfil, ajustes);
   const zerar = $('[data-acao="i-zerar"]')?.getAttribute("aria-checked") === "true";
   const id = idTrocar || clientesComModelo().find((c) => nomeCliente(c).toLowerCase() === nome.toLowerCase()) || idParaNome(nome);
   const anterior = modelos[id];
   const novo = {
-    nome, arquivo, importadoEm: new Date().toISOString(), base64: paraBase64(buffer), perfil,
+    nome, arquivo, importadoEm: new Date().toISOString(), base64: paraBase64(buffer), perfil, ajustes,
     funcionario: valorCelula(pl, perfil.funcionario?.ref).split("/")[0].trim(),
     clienteFinal: valorCelula(pl, perfil.clienteFinal?.ref), local: valorCelula(pl, perfil.local?.ref),
     listas: anterior?.listas || {}, zerarVazios: zerar,
@@ -1030,13 +1035,24 @@ function migrarListas(id, perfil) {
   return out;
 }
 
+// Colunas escolhidas pelo usuário na confirmação, por cima do que o detector achou.
+function aplicarAjustes(perfil, ajustes) {
+  if (!ajustes) return perfil;
+  if (ajustes.pares?.length === perfil.pares.length) ajustes.pares.forEach((a, i) => { Object.assign(perfil.pares[i], a); });
+  if ("pausa" in ajustes && perfil.pares.length === 1) perfil.pausa = ajustes.pausa;
+  if ("observacao" in ajustes) perfil.observacao = ajustes.observacao;
+  return perfil;
+}
+
+// Modelos sem leitura (antigos) ou lidos por um detector mais velho: o app analisa o arquivo guardado de novo
+// (alguns instantes) e reaplica as correções de coluna do usuário. Assim toda melhoria vale para as planilhas já importadas.
 async function prepararModelos() {
   let mudou = false;
   for (const id of clientesComModelo()) {
     const m = modelos[id];
-    if (m.perfil) continue;
+    if (m.perfil && m.perfil.versao === VERSAO_ADAPTADOR) continue;
     try {
-      m.perfil = analisar(await lerPlanilha(window.JSZip, deBase64(m.base64)));
+      m.perfil = aplicarAjustes(analisar(await lerPlanilha(window.JSZip, deBase64(m.base64))), m.ajustes);
       m.nome = m.nome || NOMES_ANTIGOS[id] || id.toUpperCase();
       if (m.zerarVazios === undefined) m.zerarVazios = id === "ngc";
       m.listas = m.listas || migrarListas(id, m.perfil);
