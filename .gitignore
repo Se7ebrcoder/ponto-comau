@@ -2,3 +2,15 @@ node_modules/
 tests/
 package.json
 package-lock.json
+# Dados privados, modelos, backups e artefatos locais
+*.[xX][lL][sS]*
+*.[jJ][sS][oO][nN]
+*.[zZ][iI][pP]
+*.csv
+*.ods
+*.bak
+.env*
+backups/
+modelo/
+planilhas/
+__pycache__/

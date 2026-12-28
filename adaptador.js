@@ -11,16 +11,65 @@ const partes = (ref) => { const m = ref.match(/^\$?([A-Z]+)\$?(\d+)$/); return m
 
 export class ErroAdaptador extends Error {}
 // Sobe a cada melhoria do detector: o app relê as planilhas já importadas (mantendo as correções do usuário).
-export const VERSAO_ADAPTADOR = 3;
+export const VERSAO_ADAPTADOR = 4;
 
 // ---------- leitura da planilha ----------
 const FMT_HORA = new Set([18, 19, 20, 21, 45, 46, 47]);
 const FMT_DATA = new Set([14, 15, 16, 17, 22]);
 
+// Orçamento por modelo para celulares. Conferir os bytes emitidos pelo
+// descompactador, inclusive em partes que serão apenas copiadas na saída.
+const MB = 1024 * 1024;
+export const MAX_MODELO = 4 * MB;
+export function conferirTamanho(bytes) {
+  if (!Number.isSafeInteger(bytes) || bytes > MAX_MODELO)
+    throw new ErroAdaptador("Escolha uma planilha de até 4 MB.");
+}
+async function conferirPacote(zip) {
+  const partes = Object.values(zip.files);
+  if (partes.length > 512) throw new ErroAdaptador("A planilha contém mais de 512 partes.");
+  let total = 0;
+  for (const parte of partes) {
+    if (parte.dir) continue;
+    await new Promise((resolve, reject) => {
+      let bytes = 0;
+      const fluxo = parte.internalStream("uint8array");
+      fluxo.on("data", bloco => {
+        bytes += bloco.length;
+        total += bloco.length;
+        if (bytes > 8 * MB || total > 24 * MB) {
+          fluxo.pause();
+          reject(new ErroAdaptador("Planilha muito grande após descompactar. Use até 8 MB por parte e 24 MB no total."));
+        }
+      }).on("error", reject).on("end", resolve).resume();
+    });
+  }
+}
+
+export function conferirColunas(perfil) {
+  const usadas = new Map();
+  function reservar(col, nome) {
+    if (!col || !/^[A-Z]{1,3}$/.test(col) || colNum(col) > 16384)
+      throw new ErroAdaptador(`Escolha uma coluna válida para ${nome}.`);
+    if (usadas.has(col)) throw new ErroAdaptador(`A coluna ${col} foi usada em ${usadas.get(col)} e ${nome}. Escolha colunas diferentes.`);
+    usadas.set(col, nome);
+  }
+  reservar(perfil.colData, "data");
+  for (const [i, par] of perfil.pares.entries()) {
+    reservar(par.entrada, "entrada " + (i + 1));
+    reservar(par.saida, "saída " + (i + 1));
+  }
+  for (const [col, campo] of [[perfil.pausa, "intervalo"], [perfil.virada, "virada"], [perfil.horas, "horas"], [perfil.observacao, "observação"]])
+    if (col) reservar(col, campo);
+  for (const ls of perfil.listas) reservar(ls.col, "lista");
+}
+
 /** Lê a primeira aba visível: células (valor, tipo, fórmula resolvida, formato), mesclagens e validações. */
 export async function lerPlanilha(JSZip, arquivo) {
+  conferirTamanho(arquivo.byteLength ?? arquivo.size ?? arquivo.length);
   let zip;
   try { zip = await JSZip.loadAsync(arquivo); } catch { throw new ErroAdaptador("O arquivo não é uma planilha do Excel (.xlsx ou .xlsm)."); }
+  await conferirPacote(zip);
   const ler = async (p) => (zip.file(p) ? zip.file(p).async("string") : null);
   const wb = await ler("xl/workbook.xml");
   if (!wb) throw new ErroAdaptador("O arquivo não é uma planilha do Excel (.xlsx ou .xlsm).");
@@ -51,6 +100,7 @@ export async function lerPlanilha(JSZip, arquivo) {
     const id = xfs[s] ?? 0;
     if (FMT_HORA.has(id)) return "hora";
     if (FMT_DATA.has(id)) return "data";
+    if (/\[h{1,2}\]/i.test(fmts[id] || "")) return "hora";
     const cod = sem(fmts[id] || "").replace(/"[^"]*"|\[[^\]]*\]|\\./g, "");
     if (/h/.test(cod) && /m/.test(cod) && !/[dy]/.test(cod)) return "hora";
     if (/[dy]/.test(cod)) return "data";
@@ -62,6 +112,8 @@ export async function lerPlanilha(JSZip, arquivo) {
   for (const m of xml.matchAll(/<c r="([A-Z]+)(\d+)"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
     const [, col, linTxt, attrs, corpo = ""] = m;
     const lin = Number(linTxt), t = (attrs.match(/t="(\w+)"/) || [])[1], s = Number((attrs.match(/s="(\d+)"/) || [])[1] || 0);
+    if (lin > 1048576 || colNum(col) > 16384 || celulas.size >= 50000)
+      throw new ErroAdaptador("Modelo muito extenso. Confira os endereços e use até 50 mil células na aba de horas.");
     const fm = corpo.match(/<f([^>]*)\/>|<f([^>]*)>([\s\S]*?)<\/f>/);
     let f = null;
     if (fm) {
@@ -113,7 +165,8 @@ export function analisar(pl) {
   const { celulas } = pl;
   const cel = (c, l) => celulas.get(`${colLetra(c)}${l}`);
   const linhas = [...celulas.values()];
-  const maxLin = Math.max(...linhas.map((x) => x.lin)), maxCol = Math.max(...linhas.map((x) => x.c));
+  // Uma célula formatada no fim da aba não deve estender a busca pelos dias.
+  const maxLin = Math.min(50000, Math.max(...linhas.map((x) => x.lin))), maxCol = Math.max(...linhas.map((x) => x.c));
 
   // 1. Bloco dos dias: a coluna com 28+ linhas seguidas de "dia" (data que soma 1, número 1..31, texto "01/...").
   const ehDia = (x, anterior) => {
@@ -381,6 +434,8 @@ function opcoesDaLista(ls, pl, cel, lin1, linFim) {
   if (v.startsWith('"')) return v.replace(/^"|"$/g, "").split(",").map((s) => s.trim()).filter(Boolean);
   const r = v.replace(/\$/g, "").match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/);
   if (r) {
+    if (Number(r[4]) > 1048576 || Number(r[4]) - Number(r[2]) > 10000)
+      throw new ErroAdaptador("A lista de opções é muito extensa. Reduza o intervalo na planilha.");
     ls.origem = { col: r[1], l1: Number(r[2]), l2: Number(r[4]) };
     const out = [];
     for (let l = Number(r[2]); l <= Number(r[4]); l++) {

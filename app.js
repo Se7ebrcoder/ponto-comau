@@ -1,5 +1,6 @@
+import { MAX_BACKUP, ErroBackup, validarBackup, gravarRestauracao } from "./backup.js";
 import { ErroPlanilha, minutosDe, pausaMinutos, trechosDosPeriodos, batidasNGC } from "./xlsm.js";
-import { lerPlanilha, analisar, ErroAdaptador, VERSAO_ADAPTADOR } from "./adaptador.js";
+import { lerPlanilha, analisar, conferirTamanho, conferirColunas, ErroAdaptador, VERSAO_ADAPTADOR } from "./adaptador.js";
 import { gerarComPerfil, nomeGerado, ErroGeracao } from "./geracao.js";
 import { desenharComprovante } from "./comprovante.js";
 
@@ -344,8 +345,8 @@ function trocarCliente(cliente) {
 // ---------- Tela: Registrar ----------
 // Campo de hora digitado no teclado numérico do celular (em vez do seletor de rolagem).
 // O exemplo "–:–" (um traço de cada lado, sem ligadura da fonte) e o cursor do campo vazio são desenhados pelo app, com os dois pontos no centro exato.
-const campoHora = (id, valor, rotulo) => `<span class="hora-caixa"><input type="text" id="${id}" class="hora" value="${valor}"
-  inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder=" " autocomplete="off" enterkeyhint="next" aria-label="${rotulo}"><span class="hora-exemplo" aria-hidden="true"><span>–</span><span class="dp">:<i class="cursor-falso"></i></span><span>–</span></span></span>`;
+const campoHora = (id, valor, rotulo) => `<span class="hora-caixa"><input type="text" id="${id}" class="hora" value="${esc(valor)}"
+  inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder=" " autocomplete="off" enterkeyhint="next" aria-label="${esc(rotulo)}"><span class="hora-exemplo" aria-hidden="true"><span>–</span><span class="dp">:<i class="cursor-falso"></i></span><span>–</span></span></span>`;
 
 const linhaHora = (campo, valor, rotulo) => `<div class="linha">
         <span class="lbl cresce">${rotulo}</span>
@@ -409,7 +410,7 @@ function telaRegistrar() {
       <label class="linha linha-data">
         <span class="lbl">Data</span>
         <span class="valor" id="c-data"></span>
-        <input type="date" id="f-data" value="${f.data}" aria-label="Data">
+        <input type="date" id="f-data" value="${esc(f.data)}" aria-label="Data">
       </label>
       ${pares ? blocoPeriodos(f) : `${linhaHora("inicio", f.inicio, "Início")}
       <div class="linha">
@@ -561,7 +562,7 @@ function escolherData(data) {
         <p class="sub-folha" style="color:var(--texto)">O dia ${curta(data)} já tem ponto da ${esc(nomeCliente(cliente))}. O app mudou para o layout da ${esc(nomeCliente(cliente))} e abriu esse ponto para você editar.${outrosTambem.length ? ` Este dia também tem ponto da ${outrosTambem.join(" e da ")}.` : ""}</p>
         <div class="pilha">
           <button class="primario" data-acao="fechar">Entendi</button>
-          <button class="secundario" data-acao="novo-no-dia" data-cliente="${anterior}" data-data="${data}">Lançar novo ponto da ${esc(nomeCliente(anterior))} neste dia</button>
+          <button class="secundario" data-acao="novo-no-dia" data-cliente="${esc(anterior)}" data-data="${esc(data)}">Lançar novo ponto da ${esc(nomeCliente(anterior))} neste dia</button>
         </div>
       </div>`);
   } else {
@@ -574,16 +575,29 @@ function temHorarioDigitado(f) {
   return [f.inicio, f.fim, f.almocoSaida, f.almocoVolta, ...(f.periodos || []).flat()].some(Boolean);
 }
 
+function persistirPontos(registros) {
+  const proximo = { registros, config: { ...dados.config, alteradoEm: new Date().toISOString() } };
+  try {
+    localStorage.setItem(CHAVE, JSON.stringify(proximo));
+  } catch {
+    mostrarErro("Ponto não alterado", "Confira o espaço livre e a permissão de armazenamento. Os dados anteriores foram mantidos.");
+    return false;
+  }
+  dados = proximo;
+  return true;
+}
+
 function salvarRegistro() {
   lerFormulario();
   const erro = validar(form);
   if (erro) return mostrarErro("Não foi possível salvar", erro);
-  if (form.original && form.original !== form.data) delete dados.registros[chaveRegistro(form.original, ui.cliente)];
+  const registros = { ...dados.registros };
+  if (form.original && form.original !== form.data) delete registros[chaveRegistro(form.original, ui.cliente)];
   const { data, inicio, fim, jantar, almocoSaida, almocoVolta, obs, listas } = form;
   const extra = modoPares() ? { periodos: form.periodos } : {};
   const registro = { data, cliente: ui.cliente, inicio, fim, jantar, almocoSaida, almocoVolta, obs, listas, ...extra };
-  dados.registros[chaveRegistro(data, ui.cliente)] = registro;
-  if (!salvar()) return;
+  registros[chaveRegistro(data, ui.cliente)] = registro;
+  if (!persistirPontos(registros)) return;
   const editando = form.original && !form.doCalendario;
   avisar(fim ? `${curta(data)} salvo · ${fmtHM(minutosTrabalhados(registro))} h` : `Início salvo às ${inicio}`);
   pedirPersistencia();
@@ -593,8 +607,10 @@ function salvarRegistro() {
 
 function excluirRegistro() {
   if (!form.original || !confirm(`Excluir o dia ${curta(form.original)}?`)) return;
-  delete dados.registros[chaveRegistro(form.original, ui.cliente)];
-  if (salvar()) avisar(`${curta(form.original)} excluído`);
+  const registros = { ...dados.registros };
+  delete registros[chaveRegistro(form.original, ui.cliente)];
+  if (!persistirPontos(registros)) return;
+  avisar(`${curta(form.original)} excluído`);
   form = formNovo();
   render();
 }
@@ -613,10 +629,10 @@ function telaRegistros() {
     const pausa = r.periodos ? textoPeriodos(r) : r.almocoSaida && r.almocoVolta ? `almoço ${r.almocoSaida}–${r.almocoVolta}` : r.jantar ? "pausa 60 min" : "sem pausa";
     const opcao = listasDe().map((ls) => { const v = valorLista(r, ls); return v && v !== padraoLista(ls) ? rotuloOpcao(ls, v) : ""; }).filter(Boolean).join(" · ");
     const meta = [pausa, opcao, r.obs].filter(Boolean).join(" · ");
-    return `<li><button class="reg" data-acao="editar" data-data="${r.data}" aria-label="Editar ${curta(r.data)}">
+    return `<li><button class="reg" data-acao="editar" data-data="${esc(r.data)}" aria-label="Editar ${esc(curta(r.data))}">
         <span class="reg-dia"><b>${d.getDate()}</b><small>${SEMANA[d.getDay()]}</small></span>
         <span class="reg-meio">
-          <span class="reg-faixa">${r.inicio || "--:--"} – ${r.fim || "--:--"}${viraDia(r) ? ' <span class="mais1">+1</span>' : ""}</span>
+          <span class="reg-faixa">${esc(r.inicio || "--:--")} – ${esc(r.fim || "--:--")}${viraDia(r) ? ' <span class="mais1">+1</span>' : ""}</span>
           <span class="reg-meta">${completo ? "" : '<span class="sem-fim">sem fim · </span>'}${esc(meta)}</span>
         </span>
         <span class="reg-valor">${completo ? `${fmtHM(minutosTrabalhados(r))} h` : ""}</span>
@@ -658,6 +674,7 @@ async function escolherModelo(idTrocar = null) {
       <div class="carregando" aria-hidden="true"></div>
     </div>`);
   try {
+    conferirTamanho(arq.size);
     const buffer = await arq.arrayBuffer();
     const pl = await lerPlanilha(window.JSZip, buffer);
     const perfil = analisar(pl);
@@ -709,6 +726,7 @@ function mostrarConfirmacao() {
       ${pares}
       ${perfil.pares.length === 1 ? linha("Intervalo", sel("i-pausa", perfil.pausa, "Sem coluna de intervalo")) : ""}
       ${linha("Observação", sel("i-obs", perfil.observacao, "Sem coluna de observação"))}
+      <p id="erro-colunas" role="alert" hidden></p>
       ${perfil.pares.length > 1 ? `<div class="linha alta">
         <div class="cresce pilha-v">
           <span class="lbl-forte">Horários vazios com 00:00</span>
@@ -734,7 +752,8 @@ function idParaNome(nome) {
 
 function confirmarModelo() {
   if (!importacao) return fecharDialogo();
-  const { arquivo, buffer, pl, perfil, idTrocar } = importacao;
+  const { arquivo, buffer, pl, idTrocar } = importacao;
+  const perfil = structuredClone(importacao.perfil);
   const nome = ($("#i-nome").value.trim() || sugestaoNome(arquivo)).toUpperCase();
   // Correções do usuário nas colunas: valem agora e são reaplicadas quando o app reler a planilha.
   // Guarda só o que o usuário mudou (o resto segue o detector, que pode melhorar depois).
@@ -743,7 +762,14 @@ function confirmarModelo() {
   if (pares.some((x, i) => x.entrada !== perfil.pares[i].entrada || x.saida !== perfil.pares[i].saida)) ajustes.pares = pares;
   if ($("#i-pausa") && ($("#i-pausa").value || null) !== perfil.pausa) ajustes.pausa = $("#i-pausa").value || null;
   if ($("#i-obs") && ($("#i-obs").value || null) !== perfil.observacao) ajustes.observacao = $("#i-obs").value || null;
-  aplicarAjustes(perfil, ajustes);
+  try { aplicarAjustes(perfil, ajustes); }
+  catch (e) {
+    const erro = $("#erro-colunas");
+    erro.textContent = mensagemDe(e);
+    erro.hidden = false;
+    erro.scrollIntoView({ block: "nearest" });
+    return;
+  }
   const zerar = $('[data-acao="i-zerar"]')?.getAttribute("aria-checked") === "true";
   const id = idTrocar || clientesComModelo().find((c) => nomeCliente(c).toLowerCase() === nome.toLowerCase()) || idParaNome(nome);
   const anterior = modelos[id];
@@ -779,6 +805,13 @@ function removerModelo(id) {
   pedirPlanilhaSeFaltar({ sempre: true });
 }
 
+function avisoConferencia(resultados) {
+  const avisos = [];
+  if (resultados.some(r => !r.perfil.total)) avisos.push("Total mensal não localizado no modelo. Confira o arquivo antes de enviar.");
+  if (resultados.some(r => r.naoCalculadas)) avisos.push("Há fórmulas adicionais que precisam de recálculo no Excel.");
+  return avisos.length ? `<p class="dica">${avisos.join(" ")}</p>` : "";
+}
+
 async function gerar() {
   const { ano, mes } = ui;
   const info = modelos[ui.cliente];
@@ -807,6 +840,7 @@ async function gerar() {
     abrirDialogo(`<div class="folha">
         <div class="icone-resultado ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
         <h2>Planilha gerada</h2>
+        ${avisoConferencia([r])}
         <p class="sub-folha">${esc(arquivo.name)}<br>+ comprovante com os ${doMes.length} dias registrados</p>
         <div class="estatisticas" style="margin-bottom:20px">
           <div><span class="rotulo">Dias</span><span class="estat">${r.dias}</span></div>
@@ -879,7 +913,7 @@ async function gerarPorPeriodo() {
   try {
     const periodo = { de, ate };
     const todos = Object.values(dados.registros).filter((x) => x.cliente === cliente);
-    const arquivos = [];
+    const arquivos = [], conferencias = [];
     let horas = 0, diasLancados = 0;
     for (const { ano, mes } of mesesEntre(de, ate)) {
       const prefixo = `${ano}-${pad(mes)}-`;
@@ -887,6 +921,7 @@ async function gerarPorPeriodo() {
       const r = await gerarComPerfil(window.JSZip, deBase64(info.base64), {
         ano, mes, periodo, perfil: info.perfil, zerarVazios: !!info.zerarVazios, listas: listasParaGerar(cliente), registros: todos,
       });
+      conferencias.push({ perfil: r.perfil, naoCalculadas: r.naoCalculadas });
       horas += r.totalHoras;
       diasLancados += r.dias;
       const fimMes = `${prefixo}${pad(new Date(ano, mes, 0).getDate())}`;
@@ -903,6 +938,7 @@ async function gerarPorPeriodo() {
     abrirDialogo(`<div class="folha">
         <div class="icone-resultado ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
         <h2>${varias ? "Planilhas do período geradas" : "Planilha do período gerada"}</h2>
+        ${avisoConferencia(conferencias)}
         <p class="sub-folha">${esc(nomeCliente(cliente))} · ${dataBR(de)} a ${dataBR(ate)}<br>${arquivos.map((a) => esc(a.name)).join("<br>")}<br>+ comprovante do período</p>
         <div class="estatisticas" style="margin-bottom:20px">
           <div><span class="rotulo">Dias</span><span class="estat">${diasLancados}</span></div>
@@ -1023,8 +1059,8 @@ async function gerarSoComprovante() {
 
 // Modelos guardados antes do adaptador: o app analisa o arquivo guardado uma vez e passa a usar o perfil.
 // Os padrões e itens adicionados (centro de custo da COMAU, commessa da GME) vão para a lista certa.
-function migrarListas(id, perfil) {
-  const c = dados.config, out = {};
+function migrarListas(id, perfil, c = dados.config) {
+  const out = {};
   for (const ls of perfil.listas) {
     const rot = semAcento(ls.rotulo);
     if (/centro|projeto/.test(rot) && (id === "comau" || c.centrosExtras?.length) && !out.centro)
@@ -1036,11 +1072,11 @@ function migrarListas(id, perfil) {
 }
 
 // Colunas escolhidas pelo usuário na confirmação, por cima do que o detector achou.
-function aplicarAjustes(perfil, ajustes) {
-  if (!ajustes) return perfil;
+function aplicarAjustes(perfil, ajustes = {}) {
   if (ajustes.pares?.length === perfil.pares.length) ajustes.pares.forEach((a, i) => { Object.assign(perfil.pares[i], a); });
   if ("pausa" in ajustes && perfil.pares.length === 1) perfil.pausa = ajustes.pausa;
   if ("observacao" in ajustes) perfil.observacao = ajustes.observacao;
+  conferirColunas(perfil);
   return perfil;
 }
 
@@ -1405,29 +1441,49 @@ function definirLembreteBackup(ativo) {
 }
 
 async function restaurarBackup() {
-  const arq = await escolherArquivo(".json,application/json");
-  if (!arq) return;
-  let lido;
+  let novos, proximo, qtd;
   try {
-    lido = JSON.parse(await arq.text());
-    if (lido.app !== "ponto-comau" || typeof lido.registros !== "object") throw new Error();
-  } catch { return mostrarErro("Backup inválido", "O arquivo escolhido não é um backup do Ponto Automisa."); }
-  const qtd = Object.keys(lido.registros).length;
-  if (!confirm(`Restaurar ${qtd} dias do backup de ${new Date(lido.exportadoEm).toLocaleDateString("pt-BR")}? Os registros atuais deste aparelho serão substituídos.`)) return;
-  // O conteúdo restaurado é o do backup: nada novo para salvar até a próxima alteração.
-  const dataBackup = lido.exportadoEm || null;
-  dados = { registros: normalizarRegistros(lido.registros), config: { ...semPreco({ ...PADRAO.config, ...lido.config }), ultimoBackup: dataBackup, alteradoEm: dataBackup, pastaBackup: null, pastaFalhou: false } };
-  // Backups antigos trazem um único modelo, no campo "modelo".
-  const doBackup = lido.modelos || (lido.modelo ? { [/ngc/i.test(lido.modelo.arquivo) ? "ngc" : /gme/i.test(lido.modelo.arquivo) ? "gme" : "comau"]: lido.modelo } : {});
-  for (const [id, m] of Object.entries(doBackup)) {
-    if (!m?.base64 || !/^[a-z0-9]+$/.test(id)) continue;
-    try { guardarModelo(id, m); } catch { /* registros restaurados mesmo assim */ }
+    const arq = await escolherArquivo(".json,application/json");
+    if (!arq) return;
+    if (arq.size > MAX_BACKUP) throw new ErroBackup("O backup excede o limite de 16 MB.");
+    const backup = validarBackup(JSON.parse(await arq.text()), validarTurno, validarPeriodos);
+    const registros = normalizarRegistros(backup.pontos);
+    qtd = backup.pontos.length;
+    if (Object.keys(registros).length !== qtd) throw new ErroBackup("Há pontos repetidos para a mesma data e cliente.");
+    const config = { ...PADRAO.config, ...backup.config, ultimoBackup: backup.data, alteradoEm: backup.data };
+    proximo = { registros, config };
+    novos = backup.modelos;
+    const quando = backup.data ? " de " + new Date(backup.data).toLocaleDateString("pt-BR") : "";
+    if (!confirm(`Restaurar ${qtd} registros e ${Object.keys(novos).length} modelos do backup${quando}? Os pontos e ajustes atuais serão substituídos. Modelos de outros clientes serão mantidos.`)) return;
+    for (const [id, m] of Object.entries(novos)) {
+      // O perfil do JSON não é confiável, mesmo quando a versão coincide.
+      try {
+        const perfil = analisar(await lerPlanilha(window.JSZip, deBase64(m.base64)));
+        if (m.ajustes.pares && m.ajustes.pares.length !== perfil.pares.length) throw new Error();
+        const permitidas = new Set([...Object.keys(perfil.cabecalhos), ...perfil.pares.flatMap(p => [p.entrada, p.saida]), perfil.pausa, perfil.observacao]);
+        m.perfil = aplicarAjustes(perfil, m.ajustes);
+        const cols = perfil.pares.flatMap(p => [p.entrada, p.saida]).concat(perfil.pausa, perfil.observacao).filter(Boolean);
+        if (cols.some(c => !permitidas.has(c)) || new Set(cols).size !== cols.length) throw new Error();
+        m.nome ||= NOMES_ANTIGOS[id] || id.toUpperCase();
+        m.arquivo ||= m.nome + ".xlsx";
+        m.listas ||= migrarListas(id, perfil, config);
+      } catch {
+        throw new ErroBackup(`Não foi possível conferir o modelo de ${id}. Nenhum dado foi alterado.`);
+      }
+    }
+    const entradas = Object.entries(novos).map(([id, m]) => [chaveModelo(id), JSON.stringify(m)]);
+    entradas.push([CHAVE, JSON.stringify(proximo)]);
+    gravarRestauracao(localStorage, entradas);
+  } catch (e) {
+    return mostrarErro("Restauração interrompida", e instanceof ErroBackup ? e.message :
+      e instanceof SyntaxError ? "O arquivo não contém JSON válido." : "Confira o arquivo e a permissão de armazenamento do aparelho.");
   }
+  dados = proximo;
+  modelos = { ...modelos, ...novos };
   ui.cliente = clienteInicial();
-  if (salvar({ alterou: false })) avisar(`${qtd} dias restaurados`);
-  await prepararModelos();
   form = formNovo();
   render();
+  avisar(`${qtd} registros restaurados`);
 }
 
 // ---------- Diálogos e avisos ----------

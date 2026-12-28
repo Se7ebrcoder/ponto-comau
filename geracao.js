@@ -1,7 +1,7 @@
 // Geração da planilha a partir do perfil do adaptador: grava os pontos nas colunas descobertas,
 // mantém fórmulas e formatação do modelo e recalcula os valores das fórmulas.
 import { analisarFormula, avaliar, NaoSuportado } from "./formulas.js";
-import { lerPlanilha, analisar, colNum, colLetra } from "./adaptador.js";
+import { lerPlanilha, analisar, conferirColunas, colNum, colLetra } from "./adaptador.js";
 
 export class ErroGeracao extends Error {}
 
@@ -98,6 +98,11 @@ class Aba {
     m.f = null;
     if (v === null || v === undefined || v === "") { this._gravar(ref, c.attrs, null, ""); m.v = null; return; }
     if (typeof v === "number") { this._gravar(ref, c.attrs, null, `<v>${v}</v>`); m.v = v; return; }
+    if (!textos.comTabela) {
+      this._gravar(ref, c.attrs, "inlineStr", `<is><t xml:space="preserve">${escXml(v)}</t></is>`);
+      m.v = String(v);
+      return;
+    }
     this._gravar(ref, c.attrs, "s", `<v>${textos.indice(String(v))}</v>`);
     m.v = String(v);
   }
@@ -145,9 +150,10 @@ function criarTextos(xmlInicial) {
   const lista = [...xml.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => [...m[1].replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join("")
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&"));
   return {
+    comTabela: !!xmlInicial,
     indice(texto) {
       let i = lista.indexOf(texto);
-      if (i < 0) { i = lista.push(texto) - 1; xml = xml.replace("</sst>", `<si><t xml:space="preserve">${escXml(texto)}</t></si></sst>`); }
+      if (i < 0) { i = lista.push(texto) - 1; xml = xml.replace("</sst>", () => `<si><t xml:space="preserve">${escXml(texto)}</t></si></sst>`); }
       novos++;
       return i;
     },
@@ -230,10 +236,12 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
   const { ano, mes } = dados;
   const pl = await lerPlanilha(JSZip, modelo);
   const perfil = dados.perfil || analisar(pl);
+  conferirColunas(perfil);
   const prefixo = `${ano}-${pad(mes)}-`;
   const noPeriodo = (d) => !dados.periodo || (d >= dados.periodo.de && d <= dados.periodo.ate);
   const doMes = dados.registros.filter((r) => r.data.startsWith(prefixo) && noPeriodo(r.data));
   if (!doMes.length) throw new ErroGeracao(dados.periodo ? `Não há dias lançados entre ${curta(dados.periodo.de)} e ${curta(dados.periodo.ate)} em ${pad(mes)}/${ano}.` : `Não há dias lançados em ${pad(mes)}/${ano}.`);
+  if (doMes.some(r => Number(r.data.slice(8)) > new Date(Date.UTC(ano, mes, 0)).getUTCDate())) throw new ErroGeracao("Há ponto em dia inexistente neste mês.");
   const porDia = Object.fromEntries(doMes.map((r) => [Number(r.data.slice(8, 10)), r]));
 
   const zip = await JSZip.loadAsync(modelo);
@@ -278,13 +286,26 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
   // Coluna dos dias: datas digitadas como texto voltam a ser fórmula (dia 1 = mês; os outros = anterior + 1);
   // datas escritas como número (sem fórmula) recebem as datas do mês gerado.
   const textoNaData = [L, L + 1, L + 2].some((l) => typeof pl.celulas.get(`${cd}${l}`)?.v === "string" && !pl.celulas.get(`${cd}${l}`)?.f);
+  const ultimaData = L + diasNoMes - 1;
+  if (ultimaData > perfil.linhaFinal) throw new ErroGeracao("O modelo não tem linhas suficientes para este mês.");
   if (textoNaData) {
     if (perfil.mes?.tipo === "data" && perfil.mes.ref !== `${cd}${L}`) ws.formula(`${cd}${L}`, perfil.mes.ref); else ws.valor(`${cd}${L}`, dia1, textos);
-    for (let l = L + 1; l <= perfil.linhaFinal; l++) ws.formula(`${cd}${l}`, `${cd}${l - 1}+1`);
+    for (let l = L + 1; l <= ultimaData; l++) ws.formula(`${cd}${l}`, `${cd}${l - 1}+1`);
   } else {
-    for (let l = L; l <= perfil.linhaFinal; l++) {
+    for (let l = L; l <= ultimaData; l++) {
       if (valorData(pl.celulas.get(`${cd}${l}`)) !== null) ws.valor(`${cd}${l}`, dia1 + (l - L), textos);
     }
+  }
+
+  // Apenas a cópia exportada perde os dias inexistentes. O modelo fica intacto.
+  const datasFinais = ultimaData < perfil.linhaFinal ? recalcular(pl.celulas).valores : null;
+  for (let l = ultimaData + 1; l <= perfil.linhaFinal; l++) {
+    const ref = `${cd}${l}`;
+    const cel = pl.celulas.get(ref);
+    if (cel?.f && datasFinais.get(ref) === "") continue;
+    if (typeof cel?.v === "string" && cel.v.trim() && !/^\s*\d{1,2}[/. -]/.test(cel.v) && !cel.f)
+      throw new ErroGeracao(`Confira a linha ${l}. Há texto no lugar da data.`);
+    ws.valor(ref, null, textos);
   }
 
   // Fórmula de horas "padrão" da linha (a do modelo, deslocada), para linhas em que ela foi apagada.
@@ -302,6 +323,8 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
     v = String(v ?? "").trim() || String(conf.padrao ?? "").trim();
     return v || null;
   };
+  // Códigos com zeros à esquerda ou mais de 15 dígitos são identificadores de texto.
+  const codigoExcel = v => /^(?:0|[1-9]\d{0,14})$/.test(v) ? Number(v) : v;
   const usados = {};
   const padraoFixo = {};
   for (const ls of perfil.listas) {
@@ -333,7 +356,7 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
       const v = valorLista(r, ls);
       if (v === null) continue;
       (usados[ls.col] ||= new Set()).add(v);
-      ws.valor(`${ls.col}${l}`, /^\d+$/.test(v) ? Number(v) : v, textos);
+      ws.valor(`${ls.col}${l}`, codigoExcel(v), textos);
     }
     total += h.minutos;
     if (perfil.horas) linhasHoras.push({ l, h, r });
@@ -351,8 +374,8 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
     for (const item of usados[ls.col]) {
       if (slots.some((s) => s.v === item) || ls.opcoes.includes(item)) continue;
       const livre = slots.find((s) => s.v === "" || s.v === "--");
-      if (!livre) break;
-      ws.valor(`${col}${livre.l}`, /^\d+$/.test(item) ? Number(item) : item, textos);
+      if (!livre) throw new ErroGeracao(`Não há espaço para outro código na lista da coluna ${ls.col}. Amplie a lista no modelo.`);
+      ws.valor(`${col}${livre.l}`, codigoExcel(item), textos);
       const extra = (dados.listas?.[ls.col]?.extras || []).find((x) => x.codigo === item);
       if (descricao && extra?.linha) ws.valor(`${descricao}${livre.l}`, extra.linha, textos);
       livre.v = item;
@@ -387,7 +410,11 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
   // Se algo não bater, a planilha não é entregue (melhor avisar do que mandar errado).
   const problemas = [];
   const valorDe = (ref) => (valores.has(ref) ? valores.get(ref) : pl.celulas.get(ref)?.v ?? null);
-  const conferivel = (ref) => !naoSuportadas.has(ref);
+  const conferivel = (ref) => {
+    if (!naoSuportadas.has(ref)) return true;
+    problemas.push(`não foi possível calcular ${ref} (${naoSuportadas.get(ref)})`);
+    return false;
+  };
   const d1 = valorDe(`${cd}${L}`);
   const modo = typeof d1 === "number" && d1 > 365 ? "data" : typeof d1 === "number" && d1 >= 1 && d1 <= 31 ? "dia" : null;
   if (modo) {
@@ -398,13 +425,20 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
       if (conferivel(ref) && !(typeof v === "number" && Math.abs(Math.floor(v) - esperado) < 1e-9)) { problemas.push(`a data do dia ${dia} (célula ${ref}) não ficou em ${pad(dia)}/${pad(mes)}/${ano}`); break; }
     }
   } else problemas.push(`não foi possível conferir as datas dos dias (coluna ${cd})`);
+  for (let l = ultimaData + 1; l <= perfil.linhaFinal; l++) {
+    const ref = `${cd}${l}`;
+    if (conferivel(ref) && ![null, ""].includes(valorDe(ref)))
+      problemas.push(`a data em ${ref} deveria estar em branco`);
+  }
   if (perfil.mes?.tipo === "data" && perfil.mes.ref && conferivel(perfil.mes.ref)) {
     const v = valorDe(perfil.mes.ref);
     if (!(typeof v === "number" && Math.floor(v) >= dia1 && Math.floor(v) < dia1 + diasNoMes)) problemas.push(`a célula do mês (${perfil.mes.ref}) não ficou em ${pad(mes)}/${ano}`);
   }
   if (perfil.total && conferivel(perfil.total.ref)) {
     const t = valorDe(perfil.total.ref);
-    const ok = typeof t === "number" && [total / 60, total / MIN_DIA].some((x) => Math.abs(t - x) < 1e-6);
+    const formato = pl.celulas.get(perfil.total.ref)?.fmt;
+    const esperado = formato === "hora" ? total / MIN_DIA : total / 60;
+    const ok = typeof t === "number" && Math.abs(t - esperado) < 1e-6;
     if (!ok) problemas.push(`o total do mês (célula ${perfil.total.ref}) deu ${typeof t === "number" ? Math.round(t * 100) / 100 : t}, mas os pontos somam ${Math.round(total / 6) / 10} h`);
   }
   if (problemas.length) throw new ErroGeracao(`A conferência da planilha encontrou diferenças: ${problemas.join("; ")}. Por segurança, a planilha não foi entregue. Tente importar a planilha modelo de novo em Ajustes.`);
@@ -417,7 +451,12 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
     const app = zip.file("docProps/app.xml");
     if (app) zip.file("docProps/app.xml", (await app.async("string")).split(`>${escXml(pl.aba)}<`).join(`>${escXml(abaNova)}<`));
   }
-  if (naoSuportadas.size) wb = /<calcPr\b/.test(wb) ? wb.replace(/<calcPr\b/, '<calcPr fullCalcOnLoad="1"') : wb.replace("</workbook>", '<calcPr fullCalcOnLoad="1"/></workbook>');
+  if (naoSuportadas.size) {
+    const atributo = /\s+fullCalcOnLoad\s*=\s*(?:"[^"]*"|'[^']*')/g;
+    wb = /<calcPr\b/.test(wb)
+      ? wb.replace(/<calcPr\b[^>]*>/, (tag) => tag.replace(atributo, "").replace("<calcPr", '<calcPr fullCalcOnLoad="1"'))
+      : wb.replace("</workbook>", '<calcPr fullCalcOnLoad="1"/></workbook>');
+  }
   zip.file("xl/workbook.xml", wb);
 
   // A cadeia de cálculo antiga pode citar células que mudaram: sem ela, o Excel refaz sozinho.
@@ -430,7 +469,7 @@ export async function gerarComPerfil(JSZip, modelo, dados) {
   }
 
   zip.file(pl.caminho, ws.xml);
-  zip.file("xl/sharedStrings.xml", textos.xmlFinal());
+  if (textos.comTabela) zip.file("xl/sharedStrings.xml", textos.xmlFinal());
   const ct = await zip.file("[Content_Types].xml").async("string");
   const extensao = /sheet\.macroEnabled\.main\+xml/.test(ct) ? "xlsm" : "xlsx";
   const arquivo = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });

@@ -156,6 +156,9 @@ export function avaliar(arv, ctx) {
 
 function faixa(ref, ctx) {
   const [a, b] = ref.split(":"), pa = refParts(a), pb = refParts(b);
+  const tamanho = (Math.abs(pa.l - pb.l) + 1) * (Math.abs(pa.c - pb.c) + 1);
+  if (Math.max(pa.l, pb.l) > 1048576 || Math.max(pa.c, pb.c) > 16384 || tamanho > 100000)
+    throw new NaoSuportado("intervalo de cálculo muito grande");
   const linhas = [];
   for (let l = Math.min(pa.l, pb.l); l <= Math.max(pa.l, pb.l); l++) {
     const lin = [];
