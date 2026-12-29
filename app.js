@@ -1,8 +1,14 @@
 import { MAX_BACKUP, ErroBackup, validarBackup, gravarRestauracao } from "./backup.js";
-import { ErroPlanilha, minutosDe, pausaMinutos, trechosDosPeriodos, batidasNGC } from "./xlsm.js";
-import { lerPlanilha, analisar, conferirTamanho, conferirColunas, ErroAdaptador, VERSAO_ADAPTADOR } from "./adaptador.js";
-import { gerarComPerfil, nomeGerado, ErroGeracao } from "./geracao.js";
-import { desenharComprovante } from "./comprovante.js";
+import { ErroPlanilha, minutosDe, batidasNGC } from "./xlsm.js";
+import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./adaptador.js";
+import { ErroGeracao } from "./geracao.js";
+import {
+  exportarMes, exportarPeriodo, criarComprovante, registrosDoMes, registrosDoPeriodo,
+  MESES, SEMANA, MIME_XLSM, MIME_XLSX, pad, semAcento, dataDe, dataBR, horaOk, deBase64,
+  periodosVazios, soValidos, minutosTrabalhados, fmtHM, viraDia, periodosDoPonto,
+  aplicarAjustes, valorLista, confLista, rotuloPar as rotuloDoPar, listasDe as listasDoModelo,
+  opcoesLista as opcoesDoModelo, rotuloOpcao as rotuloDaOpcao, padraoLista as padraoDoModelo,
+} from "./exportacao.js";
 
 const CHAVE = "ponto-comau.v1";
 const CHAVE_MODELO = "ponto-comau.modelo";
@@ -11,26 +17,16 @@ const CHAVE_MODELO = "ponto-comau.modelo";
 const chaveModelo = (id) => (id === "comau" ? CHAVE_MODELO : `${CHAVE_MODELO}-${id}`);
 const NOMES_ANTIGOS = { comau: "COMAU", gme: "GME", ngc: "NGC" };
 const CHAVE_TEMA = "ponto-comau.tema";
-const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
-const SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
-const MIME_XLSM = "application/vnd.ms-excel.sheet.macroEnabled.12";
-const MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-// A planilha gerada sai no formato do modelo: .xlsm (com macros) ou .xlsx.
-const mimeDe = (r) => (r.extensao === "xlsm" ? MIME_XLSM : MIME_XLSX);
 const ROTULO_GERAR = "Gerar planilha de horas";
 
 const $ = (sel, raiz = document) => raiz.querySelector(sel);
-const pad = (n) => String(n).padStart(2, "0");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-const semAcento = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 
 // ---------- Datas ----------
 const chaveData = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const dataDe = (chave) => { const [a, m, d] = chave.split("-").map(Number); return new Date(a, m - 1, d); };
 const horaAgora = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const curta = (chave) => `${chave.slice(8, 10)}/${chave.slice(5, 7)}`;
-const horaOk = (s) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s || "");
 
 // Máscara do campo de hora digitado: "1515" vira "15:15".
 function mascaraHora(el) {
@@ -46,15 +42,6 @@ function completarHora(el) {
 }
 
 // ---------- Cálculos ----------
-// Enquanto o almoço está sendo digitado, só vale quando os dois horários estão completos.
-const pausaDe = (r) => pausaMinutos(horaOk(r.almocoSaida) && horaOk(r.almocoVolta) ? r : { jantar: r.jantar });
-// Planilha com vários pares de horário (ex.: manhã, tarde e noite): os campos De/Até são batidas em ordem,
-// pulando as vazias, que formam pares entrada/saída: De 08:00 no 1º, 11:00–12:00 no 2º e Até 20:00 no 3º
-// = 08:00–11:00 e 12:00–20:00 (almoço de 11 a 12). Nenhum campo é obrigatório; o vazio não conta.
-// 00:00 digitado é meia-noite. Horário incompleto (digitando) conta como vazio.
-const periodosVazios = (n = 3) => Array.from({ length: n }, () => ["", ""]);
-const soValidos = (periodos) => periodos.map((p) => p.map((h) => (horaOk(h) ? h : "")));
-const trechosValidos = (periodos) => trechosDosPeriodos(soValidos(periodos));
 // Pares entrada/saída em texto ("08:00–11:00"), mais a batida sem par, se houver.
 function paresDoPonto(periodos) {
   const b = batidasNGC(soValidos(periodos)), pares = [];
@@ -69,17 +56,6 @@ function resumoPeriodos(periodos) {
   return { inicio, fim: completos.at(-1)?.ate || inicio };
 }
 const textoPeriodos = (r) => paresDoPonto(r.periodos || []).map(({ de, ate }) => `${de}–${ate || "--:--"}`).join(" · ");
-function minutosTrabalhados(r) {
-  if (r.periodos) return trechosValidos(r.periodos).reduce((s, { a, b }) => s + (b > a ? b - a : 0), 0);
-  if (!horaOk(r.inicio) || !horaOk(r.fim)) return 0;
-  let min = minutosDe(r.fim) - minutosDe(r.inicio);
-  if (min < 0) min += 1440;
-  return Math.max(0, min - pausaDe(r));
-}
-const fmtHM = (min) => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
-const viraDia = (r) => (r.periodos ? trechosValidos(r.periodos).some(({ b }) => b > 1440)
-  : horaOk(r.inicio) && horaOk(r.fim) && minutosDe(r.fim) < minutosDe(r.inicio));
-
 
 // ---------- Backup ----------
 const ARQUIVO_BACKUP = "backup-pontos.json";
@@ -168,29 +144,11 @@ const perfilDe = (id = ui.cliente) => modelos[id]?.perfil || null;
 const nPares = (id = ui.cliente) => perfilDe(id)?.pares?.length || (id === "gme" || id === "ngc" ? 3 : 1);
 const modoPares = (id = ui.cliente) => nPares(id) > 1;
 const temColunaPausa = (id = ui.cliente) => (perfilDe(id) ? !!perfilDe(id).pausa : !modoPares(id));
-const rotuloPar = (i, id = ui.cliente) => perfilDe(id)?.pares?.[i]?.rotulo || `${i + 1}º horário`;
-// Listas do ponto (centro de custo, commessa, canteiro...): as que têm opções ou lugar na planilha para itens novos.
-const listasDe = (id = ui.cliente) => (perfilDe(id)?.listas || []).filter((ls) => ls.opcoes?.length || ls.origem);
-const confLista = (ls, id = ui.cliente) => modelos[id]?.listas?.[ls.col] || {};
-function opcoesLista(ls, id = ui.cliente) {
-  const todas = [...ls.opcoes.map((c) => ({ codigo: c, linha: ls.descricoes?.[c] || "" })), ...(confLista(ls, id).extras || [])];
-  return todas.filter((x, i) => todas.findIndex((y) => y.codigo === x.codigo) === i);
-}
-function rotuloOpcao(ls, codigo, id = ui.cliente) {
-  const o = opcoesLista(ls, id).find((x) => x.codigo === String(codigo));
-  return o?.linha ? `${o.codigo} – ${o.linha}` : String(codigo).trim();
-}
-const padraoLista = (ls, id = ui.cliente) => confLista(ls, id).padrao ?? ls.maisUsado ?? "";
-// Valor de uma lista num ponto: o escolhido; nos pontos antigos, o centro de custo ou a commessa.
-function valorLista(r, ls) {
-  if (r.listas && ls.col in r.listas) return r.listas[ls.col];
-  const rot = semAcento(ls.rotulo);
-  if (/commessa|comessa/.test(rot) && r.commessa !== undefined) return String(r.commessa);
-  if (/centro|projeto/.test(rot) && r.centro) return r.centro;
-  return undefined;
-}
-// Listas para a geração: padrão e itens adicionados no app, por coluna.
-const listasParaGerar = (id) => Object.fromEntries((perfilDe(id)?.listas || []).map((ls) => [ls.col, { padrao: padraoLista(ls, id), extras: confLista(ls, id).extras || [] }]));
+const rotuloPar = (i) => rotuloDoPar(i, modelos[ui.cliente]);
+const listasDe = () => listasDoModelo(modelos[ui.cliente]);
+const opcoesLista = (ls) => opcoesDoModelo(ls, modelos[ui.cliente]);
+const rotuloOpcao = (ls, codigo) => rotuloDaOpcao(ls, codigo, modelos[ui.cliente]);
+const padraoLista = (ls) => padraoDoModelo(ls, modelos[ui.cliente]);
 
 const NOVO_ITEM = "__novo__";
 const opcaoHtml = (valor, rotulo, atual) => `<option value="${esc(valor)}" ${valor === atual ? "selected" : ""}>${esc(rotulo)}</option>`;
@@ -228,11 +186,6 @@ function paraBase64(buffer) {
   for (let i = 0; i < bytes.length; i += 0x8000) texto += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(texto);
 }
-const deBase64 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer;
-
-const registrosDoMes = (ano, mes) => Object.values(dados.registros)
-  .filter((r) => r.cliente === ui.cliente && r.data.startsWith(`${ano}-${pad(mes)}-`))
-  .sort((a, b) => a.data.localeCompare(b.data));
 
 // ---------- Tema: automático (segue o aparelho), claro ou escuro ----------
 const midiaEscura = matchMedia("(prefers-color-scheme: dark)");
@@ -266,14 +219,6 @@ const formNovo = (data = chaveData(new Date())) => ({
   periodos: modoPares() ? periodosVazios(nPares()) : undefined,
   listas: listasPadrao(), obs: "", original: null, alterado: false,
 });
-// Horários de um ponto nos pares da planilha. Pontos de início/almoço/fim viram horários em sequência.
-function periodosDoPonto(r, n) {
-  const p = periodosVazios(n);
-  if (r.periodos) { r.periodos.forEach((par, i) => { if (i < n) p[i] = [par[0] || "", par[1] || ""]; }); return p; }
-  const campos = [r.inicio, ...(horaOk(r.almocoSaida) ? [r.almocoSaida, r.almocoVolta || ""] : []), r.fim].map((h) => h || "");
-  campos.forEach((h, k) => { if (k < 2 * n) p[k >> 1][k % 2] = h; });
-  return p;
-}
 const formDe = (r) => ({
   data: r.data, inicio: r.inicio || "", fim: r.fim || "", jantar: !!r.jantar, almocoSaida: r.almocoSaida || "", almocoVolta: r.almocoVolta || "",
   periodos: modoPares() ? periodosDoPonto(r, nPares()) : undefined,
@@ -321,7 +266,7 @@ function render() {
   $("#conteudo").innerHTML = seletorCliente() + tela();
   $("#acoes").innerHTML = acoes;
   if (ui.aba === "registrar") atualizarCalculo();
-  if (ui.aba === "registros") $('[data-acao="gerar"]').disabled = !registrosDoMes(ui.ano, ui.mes).length;
+  if (ui.aba === "registros") $('[data-acao="gerar"]').disabled = !registrosDoMes(dados.registros, ui.cliente, ui.ano, ui.mes).length;
   atualizarFaixaBackup();
 }
 
@@ -618,7 +563,7 @@ function excluirRegistro() {
 // ---------- Tela: Registros ----------
 function telaRegistros() {
   const { ano, mes } = ui;
-  const lista = registrosDoMes(ano, mes);
+  const lista = registrosDoMes(dados.registros, ui.cliente, ano, mes);
   const completos = lista.filter((r) => r.inicio && r.fim);
   const minutos = completos.reduce((s, r) => s + minutosTrabalhados(r), 0);
   const seta = (d) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
@@ -753,7 +698,7 @@ function idParaNome(nome) {
 function confirmarModelo() {
   if (!importacao) return fecharDialogo();
   const { arquivo, buffer, pl, idTrocar } = importacao;
-  const perfil = structuredClone(importacao.perfil);
+  let perfil = importacao.perfil;
   const nome = ($("#i-nome").value.trim() || sugestaoNome(arquivo)).toUpperCase();
   // Correções do usuário nas colunas: valem agora e são reaplicadas quando o app reler a planilha.
   // Guarda só o que o usuário mudou (o resto segue o detector, que pode melhorar depois).
@@ -762,7 +707,7 @@ function confirmarModelo() {
   if (pares.some((x, i) => x.entrada !== perfil.pares[i].entrada || x.saida !== perfil.pares[i].saida)) ajustes.pares = pares;
   if ($("#i-pausa") && ($("#i-pausa").value || null) !== perfil.pausa) ajustes.pausa = $("#i-pausa").value || null;
   if ($("#i-obs") && ($("#i-obs").value || null) !== perfil.observacao) ajustes.observacao = $("#i-obs").value || null;
-  try { aplicarAjustes(perfil, ajustes); }
+  try { perfil = aplicarAjustes(perfil, ajustes); }
   catch (e) {
     const erro = $("#erro-colunas");
     erro.textContent = mensagemDe(e);
@@ -812,6 +757,14 @@ function avisoConferencia(resultados) {
   return avisos.length ? `<p class="dica">${avisos.join(" ")}</p>` : "";
 }
 
+function opcoesExportacao(cliente) {
+  return {
+    JSZip: window.JSZip, modelo: modelos[cliente], registros: dados.registros, cliente,
+    nomeCliente: nomeCliente(cliente), numeroPares: nPares(cliente), variosClientes: variosClientes(),
+    agora: () => new Date(),
+  };
+}
+
 async function gerar() {
   const { ano, mes } = ui;
   const info = modelos[ui.cliente];
@@ -829,19 +782,14 @@ async function gerar() {
   botao.disabled = true;
   botao.textContent = "Gerando…";
   try {
-    const doMes = registrosDoMes(ano, mes);
-    const r = await gerarComPerfil(window.JSZip, deBase64(info.base64), {
-      ano, mes, perfil: info.perfil, zerarVazios: !!info.zerarVazios, listas: listasParaGerar(ui.cliente),
-      registros: Object.values(dados.registros).filter((x) => x.cliente === ui.cliente),
-    });
-    const arquivo = new File([r.arquivo], nomeGerado(info.arquivo, ano, mes, r.extensao), { type: mimeDe(r) });
     // O comprovante já fica pronto aqui: o iPhone só compartilha arquivos prontos no toque do botão.
-    const comprovante = await criarComprovante(ano, mes);
+    const r = await exportarMes({ ...opcoesExportacao(ui.cliente), ano, mes });
+    const { arquivo, comprovante } = r;
     abrirDialogo(`<div class="folha">
         <div class="icone-resultado ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
         <h2>Planilha gerada</h2>
         ${avisoConferencia([r])}
-        <p class="sub-folha">${esc(arquivo.name)}<br>+ comprovante com os ${doMes.length} dias registrados</p>
+        <p class="sub-folha">${esc(arquivo.name)}<br>+ comprovante com os ${r.diasRegistrados} dias registrados</p>
         <div class="estatisticas" style="margin-bottom:20px">
           <div><span class="rotulo">Dias</span><span class="estat">${r.dias}</span></div>
           <div><span class="rotulo">Horas</span><span class="estat">${fmtHM(Math.round(r.totalHoras * 60))}</span></div>
@@ -865,13 +813,7 @@ async function gerar() {
 // ---------- Gerar por período (conferência) ----------
 // Opcional: a geração normal continua sendo a do mês. Gera só os dias escolhidos (até 31),
 // de um cliente só; se o período cruza meses, sai uma planilha para cada mês.
-const dataBR = (c) => `${c.slice(8, 10)}/${c.slice(5, 7)}/${c.slice(0, 4)}`;
 const listaNomes = (nomes) => (nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : nomes[0]);
-function mesesEntre(de, ate) {
-  const meses = [];
-  for (let [a, m] = [+de.slice(0, 4), +de.slice(5, 7)]; `${a}-${pad(m)}` <= ate.slice(0, 7); m === 12 ? (a++, m = 1) : m++) meses.push({ ano: a, mes: m });
-  return meses;
-}
 
 function abrirPeriodo() {
   const { ano, mes } = ui;
@@ -896,7 +838,7 @@ async function gerarPorPeriodo() {
   if (de > ate) return mostrarErro("Período inválido", "A data inicial precisa ser igual ou anterior à data final.");
   const dias = Math.round((dataDe(ate) - dataDe(de)) / 86400000) + 1;
   if (dias > 31) return mostrarErro("Período longo demais", `O período tem ${dias} dias. Escolha no máximo 31 dias, como em uma planilha mensal.`);
-  const lista = Object.values(dados.registros).filter((r) => r.data >= de && r.data <= ate).sort((a, b) => a.data.localeCompare(b.data));
+  const lista = registrosDoPeriodo(dados.registros, de, ate);
   if (!lista.length) return mostrarErro("Nada para gerar", `Não há pontos entre ${dataBR(de)} e ${dataBR(ate)}.`);
   // Cada cliente tem uma planilha diferente: um período com pontos de mais de um cliente não é gerado.
   const clientes = clientesConhecidos().filter((c) => lista.some((r) => r.cliente === c));
@@ -911,28 +853,8 @@ async function gerarPorPeriodo() {
   botao.disabled = true;
   botao.textContent = "Gerando…";
   try {
-    const periodo = { de, ate };
-    const todos = Object.values(dados.registros).filter((x) => x.cliente === cliente);
-    const arquivos = [], conferencias = [];
-    let horas = 0, diasLancados = 0;
-    for (const { ano, mes } of mesesEntre(de, ate)) {
-      const prefixo = `${ano}-${pad(mes)}-`;
-      if (!lista.some((r) => r.data.startsWith(prefixo))) continue;
-      const r = await gerarComPerfil(window.JSZip, deBase64(info.base64), {
-        ano, mes, periodo, perfil: info.perfil, zerarVazios: !!info.zerarVazios, listas: listasParaGerar(cliente), registros: todos,
-      });
-      conferencias.push({ perfil: r.perfil, naoCalculadas: r.naoCalculadas });
-      horas += r.totalHoras;
-      diasLancados += r.dias;
-      const fimMes = `${prefixo}${pad(new Date(ano, mes, 0).getDate())}`;
-      const ini = de > `${prefixo}01` ? de : `${prefixo}01`, fim = ate < fimMes ? ate : fimMes;
-      const nome = nomeGerado(info.arquivo, ano, mes, r.extensao).replace(/(\.\w+)$/, `_conferencia_${ini.slice(8)}a${fim.slice(8)}$1`);
-      arquivos.push(new File([r.arquivo], nome, { type: mimeDe(r) }));
-    }
-    const comprovante = await criarComprovante(null, null, {
-      lista, titulo: `${dataBR(de)} a ${dataBR(ate)}`,
-      nome: `${de.slice(8)}-${de.slice(5, 7)}_a_${ate.slice(8)}-${ate.slice(5, 7)}_${ate.slice(0, 4)}`,
-    });
+    const { arquivos, comprovante, conferencias, horas, diasLancados } =
+      await exportarPeriodo({ ...opcoesExportacao(cliente), de, ate });
     render();
     const varias = arquivos.length > 1;
     abrirDialogo(`<div class="folha">
@@ -983,59 +905,12 @@ async function baixarArquivos(arquivos) {
 }
 
 // ---------- Comprovante do mês ----------
-// extra (geração por período): { lista, titulo, nome } no lugar do mês.
-async function criarComprovante(ano, mes, extra = {}) {
-  const lista = extra.lista || registrosDoMes(ano, mes);
-  const tituloBase = extra.titulo || `${MESES[mes - 1]} de ${ano}`;
-  const completos = lista.filter((r) => r.inicio && r.fim);
-  const agora = new Date();
-  const funcionario = modelos[ui.cliente]?.funcionario || "";
-  const dois = variosClientes();
-  const geradoEm = `${agora.toLocaleDateString("pt-BR")} às ${horaAgora()}`;
-  const totais = { dias: completos.length, horas: fmtHM(completos.reduce((s, r) => s + minutosTrabalhados(r), 0)) };
-  const nome = nomeCliente(ui.cliente);
-  const lista1 = listasDe()[0];
-  const imagem = modoPares() ? await desenharComprovante({
-    // Vários pares: colunas como na planilha (um por par e o total), com o cabeçalho do cliente.
-    layout: "periodos", funcionario, titulo: tituloBase, titulosPeriodos: Array.from({ length: nPares() }, (_, i) => rotuloPar(i).toUpperCase()),
-    subtitulo: [nome, modelos[ui.cliente]?.clienteFinal, modelos[ui.cliente]?.local].filter(Boolean).join(" · "),
-    geradoEm, totais,
-    linhas: lista.map((r) => {
-      const d = dataDe(r.data);
-      return {
-        dia: pad(d.getDate()), semana: SEMANA[d.getDay()], mais1: viraDia(r),
-        // Como na planilha: cada par na posição em que foi preenchido.
-        periodos: soValidos(periodosDoPonto(r, nPares())).map(([de, ate]) => (de || ate ? `${de || "—"}–${ate || "—"}` : "—")),
-        horas: fmtHM(minutosTrabalhados(r)), obs: r.obs || "", semFim: false,
-      };
-    }),
-  }) : await desenharComprovante({
-    funcionario,
-    titulo: `${tituloBase}${dois ? ` · ${nome}` : ""}`,
-    coluna: lista1 ? lista1.rotulo.toUpperCase().slice(0, 18) : "",
-    geradoEm, totais,
-    linhas: lista.map((r) => {
-      const d = dataDe(r.data);
-      const v = lista1 ? valorLista(r, lista1) ?? padraoLista(lista1) : "";
-      return {
-        dia: pad(d.getDate()), semana: SEMANA[d.getDay()],
-        faixa: `${r.inicio || "--:--"} – ${r.fim || "--:--"}`, mais1: viraDia(r),
-        pausa: `${pausaDe(r)} min`, horas: fmtHM(minutosTrabalhados(r)), obs: r.obs || "", semFim: !r.fim,
-        opcao: v ? rotuloOpcao(lista1, v) : "—",
-      };
-    }),
-  });
-  const primeiro = funcionario.trim().split(/\s+/)[0];
-  const partes = ["Comprovante_Horas", primeiro, (dois || modoPares()) && nome.replace(/\s+/g, "-"), ...(extra.nome ? [extra.nome] : [pad(mes), ano])].filter(Boolean);
-  return new File([imagem], `${partes.join("_")}.png`, { type: "image/png" });
-}
-
 async function gerarSoComprovante() {
   const { ano, mes } = ui;
   const botao = $('[data-acao="comprovante"]');
   botao.textContent = "Gerando…";
   try {
-    const arquivo = await criarComprovante(ano, mes);
+    const arquivo = await criarComprovante({ ...opcoesExportacao(ui.cliente), ano, mes });
     const url = URL.createObjectURL(arquivo);
     abrirDialogo(`<div class="folha">
         <h2>Comprovante de ${MESES[mes - 1].toLowerCase()}</h2>
@@ -1069,15 +944,6 @@ function migrarListas(id, perfil, c = dados.config) {
       out[ls.col] = { padrao: c.commessaPadrao || undefined, extras: c.commessasExtras || [] };
   }
   return out;
-}
-
-// Colunas escolhidas pelo usuário na confirmação, por cima do que o detector achou.
-function aplicarAjustes(perfil, ajustes = {}) {
-  if (ajustes.pares?.length === perfil.pares.length) ajustes.pares.forEach((a, i) => { Object.assign(perfil.pares[i], a); });
-  if ("pausa" in ajustes && perfil.pares.length === 1) perfil.pausa = ajustes.pausa;
-  if ("observacao" in ajustes) perfil.observacao = ajustes.observacao;
-  conferirColunas(perfil);
-  return perfil;
 }
 
 // Modelos sem leitura (antigos) ou lidos por um detector mais velho: o app analisa o arquivo guardado de novo
@@ -1198,7 +1064,7 @@ function telaAjustes() {
 // ---------- Itens adicionados à mão nas listas (centro de custo, commessa...) ----------
 // Ficam no modelo do cliente (e no backup), valem para todos os meses e entram na lista da planilha gerada.
 function secaoLista(ls) {
-  const extras = confLista(ls).extras || [];
+  const extras = confLista(ls, modelos[ui.cliente]).extras || [];
   const linhas = extras.map((item) => `<div class="linha"><span class="lbl cresce">${esc(rotuloOpcao(ls, item.codigo))}</span>
       <button class="link perigo" data-acao="remover-item" data-col="${ls.col}" data-valor="${esc(item.codigo)}">Remover</button></div>`).join("");
   return `<h2 class="secao">${esc(ls.rotulo)}</h2>
@@ -1458,10 +1324,11 @@ async function restaurarBackup() {
     for (const [id, m] of Object.entries(novos)) {
       // O perfil do JSON não é confiável, mesmo quando a versão coincide.
       try {
-        const perfil = analisar(await lerPlanilha(window.JSZip, deBase64(m.base64)));
+        let perfil = analisar(await lerPlanilha(window.JSZip, deBase64(m.base64)));
         if (m.ajustes.pares && m.ajustes.pares.length !== perfil.pares.length) throw new Error();
         const permitidas = new Set([...Object.keys(perfil.cabecalhos), ...perfil.pares.flatMap(p => [p.entrada, p.saida]), perfil.pausa, perfil.observacao]);
-        m.perfil = aplicarAjustes(perfil, m.ajustes);
+        perfil = aplicarAjustes(perfil, m.ajustes);
+        m.perfil = perfil;
         const cols = perfil.pares.flatMap(p => [p.entrada, p.saida]).concat(perfil.pausa, perfil.observacao).filter(Boolean);
         if (cols.some(c => !permitidas.has(c)) || new Set(cols).size !== cols.length) throw new Error();
         m.nome ||= NOMES_ANTIGOS[id] || id.toUpperCase();
