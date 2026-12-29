@@ -1,4 +1,5 @@
-import { MAX_BACKUP, ErroBackup, validarBackup, gravarRestauracao } from "./backup.js";
+import { MAX_BACKUP, ErroBackup, gerarBackup, validarBackup, gravarRestauracao } from "./backup.js";
+import { conectar, desconectar, estadoPainel, aoMudarPainel, registrarMudancas, enviarFila } from "./sincronizacao.js";
 import { ErroPlanilha, minutosDe, batidasNGC } from "./xlsm.js";
 import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./adaptador.js";
 import { ErroGeracao } from "./geracao.js";
@@ -66,7 +67,7 @@ const ADIAMENTO_BACKUP = 6 * 60 * 60 * 1000; // "Depois": o lembrete volta em 6 
 const ehAndroid = /Android/i.test(navigator.userAgent);
 const temPastaNoAparelho = ehAndroid && !!window.showDirectoryPicker;
 
-// ---------- Armazenamento (só neste aparelho) ----------
+// ---------- Armazenamento local ----------
 const PADRAO = { registros: {}, config: { jantarPadrao: true, ultimoBackup: null, lembreteBackup: null, alteradoEm: null, pastaBackup: null, pastaFalhou: false } };
 let dados = carregar();
 // { [cliente]: { nome, arquivo, importadoEm, funcionario, base64, perfil, listas, zerarVazios } }
@@ -123,6 +124,7 @@ function carregarModelos() {
 function guardarModelo(id, m) {
   localStorage.setItem(chaveModelo(id), JSON.stringify(m));
   modelos[id] = m;
+  registrarMudancas(dados, modelos);
 }
 
 const ORDEM_ANTIGA = ["comau", "gme", "ngc"];
@@ -169,6 +171,7 @@ function salvar({ alterou = true } = {}) {
   try {
     if (alterou) dados.config.alteradoEm = new Date().toISOString();
     localStorage.setItem(CHAVE, JSON.stringify(dados));
+    registrarMudancas(dados, modelos);
     return true;
   } catch {
     mostrarErro("Não foi possível salvar", "O armazenamento do aparelho está cheio ou bloqueado. Libere espaço e tente novamente.");
@@ -333,7 +336,7 @@ function pedirPlanilhaSeFaltar({ sempre = false } = {}) {
   } catch { /* sem armazenamento da sessão: pede mesmo assim */ }
   abrirDialogo(`<div class="folha">
       <h2>Bem-vindo ao Ponto Automisa</h2>
-      <p class="sub-folha">Para começar, importe a planilha de horas do seu cliente (pode ser de qualquer mês). O app analisa a planilha e monta a tela de ponto igual a ela. Ela fica guardada só neste aparelho.</p>
+      <p class="sub-folha">Para começar, importe a planilha de horas do seu cliente (pode ser de qualquer mês). O app analisa a planilha e monta a tela de ponto igual a ela. Ela fica guardada neste aparelho.</p>
       <div class="pilha">
         <button class="primario" data-acao="modelo">Importar planilha</button>
         <button class="secundario" data-acao="restaurar">Já uso o app: restaurar um backup</button>
@@ -529,6 +532,7 @@ function persistirPontos(registros) {
     return false;
   }
   dados = proximo;
+  registrarMudancas(dados, modelos);
   return true;
 }
 
@@ -741,9 +745,13 @@ function confirmarModelo() {
 function removerModelo(id) {
   const qtd = Object.values(dados.registros).filter((r) => r.cliente === id).length;
   if (!confirm(`Remover a planilha ${nomeCliente(id)} deste aparelho?${qtd ? ` Os ${qtd} pontos dela continuam salvos e voltam a aparecer se você importar a planilha de novo.` : ""}`)) return;
-  try { localStorage.removeItem(chaveModelo(id)); } catch { /* segue */ }
+  try { localStorage.removeItem(chaveModelo(id)); } catch { return mostrarErro("Planilha não removida", "Confira a permissão de armazenamento do aparelho."); }
   delete modelos[id];
-  if (ui.cliente === id) { ui.cliente = clienteInicial(); dados.config.cliente = ui.cliente; salvar({ alterou: false }); }
+  if (ui.cliente === id) {
+    ui.cliente = clienteInicial();
+    dados.config.cliente = ui.cliente;
+    if (!salvar({ alterou: false })) registrarMudancas(dados, modelos);
+  } else registrarMudancas(dados, modelos);
   form = formNovo();
   avisar("Planilha removida");
   render();
@@ -771,7 +779,7 @@ async function gerar() {
   if (!info?.perfil) {
     return abrirDialogo(`<div class="folha">
         <h2>Escolha o modelo da planilha</h2>
-        <p class="sub-folha">Selecione no app Arquivos uma planilha de horas de qualquer mês, do cliente ${esc(nomeCliente(ui.cliente))}. O app analisa a planilha, mostra o que entendeu e ela fica guardada só neste aparelho.</p>
+        <p class="sub-folha">Selecione no app Arquivos uma planilha de horas de qualquer mês, do cliente ${esc(nomeCliente(ui.cliente))}. O app analisa a planilha, mostra o que entendeu e ela fica guardada neste aparelho.</p>
         <div class="pilha">
           <button class="primario" data-acao="modelo" data-id="${esc(ui.cliente)}">Escolher planilha modelo</button>
           <button class="secundario" data-acao="fechar">Agora não</button>
@@ -958,7 +966,7 @@ async function prepararModelos() {
       m.nome = m.nome || NOMES_ANTIGOS[id] || id.toUpperCase();
       if (m.zerarVazios === undefined) m.zerarVazios = id === "ngc";
       m.listas = m.listas || migrarListas(id, m.perfil);
-      localStorage.setItem(chaveModelo(id), JSON.stringify(m));
+      guardarModelo(id, m);
       mudou = true;
     } catch { /* sem perfil, a tela usa início, fim e pausa; a planilha pede um modelo novo ao gerar */ }
   }
@@ -973,6 +981,84 @@ function escolherArquivo(aceita) {
     input.onchange = () => resolve(input.files[0] || null);
     input.click();
   });
+}
+
+// ---------- Ajustes: painel da empresa ----------
+function secaoPainel() {
+  const { conectado, nome, ultimo_envio, pendentes, enviando, mensagem } = estadoPainel();
+  if (!conectado) return `<div class="linha empilhada">
+    <span class="lbl">${esc(mensagem || "Envie seus pontos automaticamente para o painel da empresa. Peça a sua chave ao responsável.")}</span>
+    <button class="link" data-acao="conectar-painel">${mensagem ? "Conectar com nova chave" : "Conectar ao painel"}</button>
+  </div>`;
+  const ultimo = ultimo_envio ? "Último envio: " + new Date(ultimo_envio).toLocaleString("pt-BR") : "Nenhum envio ainda";
+  return `<div class="linha alta">
+    <div class="cresce pilha-v">
+      <span class="lbl-forte">Conectado como ${esc(nome)}</span>
+      <span class="dica">${ultimo}</span>
+      ${pendentes ? `<span class="dica">${pendentes === 1 ? "1 alteração" : pendentes + " alterações"} aguardando envio</span>` : ""}
+      ${mensagem ? `<span class="dica" style="color:var(--perigo)">${esc(mensagem)}</span>` : ""}
+    </div>
+    <button class="link" data-acao="enviar-painel" ${enviando ? "disabled" : ""}>${enviando ? "Enviando…" : "Enviar agora"}</button>
+  </div>
+  <button class="link perigo" data-acao="desconectar-painel">Desconectar deste celular</button>`;
+}
+
+function atualizarPainel() {
+  const el = $("#painel-empresa");
+  if (el) el.innerHTML = secaoPainel();
+}
+
+function abrirConexao() {
+  abrirDialogo(`<form class="folha" id="conexao-painel">
+    <h2>Conectar ao painel</h2>
+    <p class="sub-folha">Ao conectar, seus pontos e os modelos de planilha importados neste aparelho passam a ser enviados ao painel da empresa, que poderá gerar suas planilhas e comprovantes. Seus dados continuam também neste aparelho.</p>
+    <label class="lbl-forte" for="chave-painel">Chave do painel</label>
+    <input class="campo-texto" id="chave-painel" autocapitalize="characters" autocomplete="off" spellcheck="false" autocorrect="off" required>
+    <label class="linha"><input type="checkbox" required><span class="lbl cresce">Li o aviso e autorizo o envio ao painel.</span></label>
+    <p class="dica" role="alert" style="color:var(--perigo)"></p>
+    <div class="pilha">
+      <button type="submit" class="primario">Conectar ao painel</button>
+      <button type="button" class="secundario" data-acao="fechar">Cancelar</button>
+    </div>
+  </form>`);
+  const formulario = $("#conexao-painel"), campo = $("#chave-painel");
+  const controle = new AbortController();
+  $("#dialogo").addEventListener("close", () => {
+    campo.value = "";
+    controle.abort();
+  }, { once: true });
+  formulario.onsubmit = async (e) => {
+    e.preventDefault();
+    const botao = formulario.querySelector("button"), erro = formulario.querySelector("[role=alert]");
+    if (botao.disabled) return;
+    botao.disabled = true;
+    botao.textContent = "Conectando…";
+    erro.textContent = "";
+    try {
+      const pedido = conectar(campo.value, dados, modelos, controle.signal);
+      campo.value = "";
+      await pedido;
+      fecharDialogo();
+      avisar("Conectado ao painel");
+    } catch (e) {
+      erro.textContent = e instanceof DOMException ? "Confira a permissão de armazenamento do aparelho." : e.message;
+      botao.disabled = false;
+      botao.textContent = "Conectar ao painel";
+    }
+  };
+}
+
+function desconectarPainel() {
+  if (!confirm("Desconectar deste celular e parar os envios ao painel? Os pontos e as planilhas continuarão neste aparelho.")) return;
+  try { desconectar(); }
+  catch { mostrarErro("Não foi possível apagar a conexão", "Confira a permissão de armazenamento do aparelho."); }
+}
+
+async function enviarAgora() {
+  registrarMudancas(dados, modelos);
+  await enviarFila();
+  const estado = estadoPainel();
+  if (estado.conectado && !estado.pendentes) avisar("Tudo enviado ao painel");
 }
 
 // ---------- Tela: Ajustes ----------
@@ -1029,7 +1115,10 @@ function telaAjustes() {
       <span class="lbl-forte cresce">${clientesComModelo().length ? "Adicionar planilha de outro cliente" : "Escolher a planilha modelo"}</span>
       <button class="link" data-acao="modelo">Escolher</button>
     </div>
-    <p class="dica" style="margin:10px 0 0">Qualquer planilha de horas já feita serve: o app analisa e mostra o que entendeu antes de usar. Fica só neste aparelho.</p>
+    <p class="dica" style="margin:10px 0 0">Qualquer planilha de horas já feita serve: o app analisa e mostra o que entendeu antes de usar.</p>
+
+    <h2 class="secao">Painel da empresa</h2>
+    <div id="painel-empresa" aria-live="polite">${secaoPainel()}</div>
 
     <h2 class="secao">Backup</h2>
     <div class="linha alta">
@@ -1140,9 +1229,9 @@ function salvarAjustes(el) {
 
 async function fazerBackup({ trocarPasta = false } = {}) {
   fecharDialogo();
-  // O backup vai para onde você escolher; nada é enviado à internet pelo app.
+  // O arquivo de backup vai para onde você escolher.
   // Nome fixo: na mesma pasta, o arquivo novo substitui o anterior.
-  const conteudo = JSON.stringify({ app: "ponto-comau", versao: 1, exportadoEm: new Date().toISOString(), ...dados, modelos }, null, 2);
+  const conteudo = gerarBackup(dados, modelos);
   const arquivo = new File([conteudo], ARQUIVO_BACKUP, { type: "application/json" });
   let ok = true;
   let falhaNaPasta = false;
@@ -1347,6 +1436,7 @@ async function restaurarBackup() {
   }
   dados = proximo;
   modelos = { ...modelos, ...novos };
+  registrarMudancas(dados, modelos);
   ui.cliente = clienteInicial();
   form = formNovo();
   render();
@@ -1430,6 +1520,9 @@ document.addEventListener("click", (e) => {
     "remover-item": () => removerItem(alvo.dataset.col, alvo.dataset.valor),
     "confirmar-modelo": confirmarModelo,
     "remover-modelo": () => removerModelo(alvo.dataset.id),
+    "conectar-painel": abrirConexao,
+    "desconectar-painel": desconectarPainel,
+    "enviar-painel": enviarAgora,
     "i-zerar": () => { const v = alvo.getAttribute("aria-checked") !== "true"; alvo.setAttribute("aria-checked", String(v)); if (importacao) importacao.zerar = v; },
     "zerar-vazios": () => { const m = modelos[ui.cliente]; if (!m) return; m.zerarVazios = !m.zerarVazios; try { guardarModelo(ui.cliente, m); } catch { /* segue */ } render(); },
     modelo: () => { fecharDialogo(); escolherModelo(alvo.dataset.id || null); }, backup: () => { if (usaPasta() && !dados.config.pastaBackup) guiaBackup(); else fazerBackup(); }, "backup-guia": () => fazerBackup(), "backup-trocar-pasta": () => fazerBackup({ trocarPasta: true }), restaurar: () => { fecharDialogo(); restaurarBackup(); }, fechar: fecharDialogo,
@@ -1577,5 +1670,8 @@ if (!/github\.io$/.test(location.hostname)) {
 }
 aplicarTema();
 navegar("registrar");
+aoMudarPainel(atualizarPainel);
+registrarMudancas(dados, modelos);
+window.addEventListener("online", enviarFila);
 // Modelos antigos são analisados uma vez (alguns instantes) e a tela passa a seguir a planilha de cada cliente.
 prepararModelos().then((mudou) => { if (mudou && !form.alterado) navegar(ui.aba); pedirPlanilhaSeFaltar(); });

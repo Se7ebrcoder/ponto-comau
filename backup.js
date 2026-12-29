@@ -1,3 +1,8 @@
+// O arquivo leva apenas os dados locais da planilha, sem a sessão ou a fila do painel.
+export function gerarBackup({ registros, config }, modelos) {
+  return JSON.stringify({ app: "ponto-comau", versao: 1, exportadoEm: new Date().toISOString(), registros, config, modelos }, null, 2);
+}
+
 // Limites para o JSON local, antes de decodificar os modelos.
 export const MAX_BACKUP = 16 * 1024 * 1024;
 export class ErroBackup extends Error {}
