@@ -3,6 +3,8 @@ import { deBase64, MIME_XLSM, MIME_XLSX } from "../nucleo/arquivos.js";
 const SUPABASE_URL = "https://wspdbjcifnydhnqzlmok.supabase.co";
 const SUPABASE_CHAVE_PUBLICA = "sb_publishable_Kgz-ke0GdwH4cJFf10HRHQ_DiQdsl8t";
 const PAINEL = "ponto-comau.painel", ENVIADO = "ponto-comau.enviado", FILA = "ponto-comau.fila";
+const LOGIN = "/auth/v1/token?grant_type=password";
+const REFAZER_VERIFICACAO = "Refaça a verificação de segurança e tente de novo.";
 const DESATIVADO = "Seu cadastro no painel está desativado.";
 const REVOGADO = "Este celular foi desconectado do painel. Peça uma chave nova ao responsável.";
 const SEM_REDE = "Não foi possível acessar o painel. Confira a conexão e tente novamente.";
@@ -63,7 +65,14 @@ async function requisicao(caminho, corpo, token, tipo, signal, metodo = "POST") 
   });
   if (!resposta.ok) {
     const erro = new ErroHttp(resposta.status);
-    try { erro.codigo = (await resposta.json()).message; } catch { /* resposta sem JSON */ }
+    try {
+      const detalhe = await resposta.json();
+      erro.codigo = detalhe.message;
+      if (caminho === LOGIN) {
+        erro.captcha = [detalhe.message, detalhe.msg, detalhe.error_code, detalhe.error_description, detalhe.error]
+          .some(texto => /captcha/i.test(texto));
+      }
+    } catch { /* resposta sem JSON */ }
     throw erro;
   }
   if (!tipo && metodo !== "DELETE") return resposta.json();
@@ -139,18 +148,20 @@ export function painelGastos() {
   };
 }
 
-export async function conectar(valor, dados, modelos, signal) {
+export async function conectar(valor, dados, modelos, signal, captcha) {
   const password = normalizarChave(valor);
+  if (typeof captcha !== "string" || !captcha.trim()) throw new Error(REFAZER_VERIFICACAO);
   if (Date.now() < sessao.bloqueadoAte) throw new Error("Aguarde 30 segundos antes de tentar novamente.");
   let login, cadastro;
   try {
     const email = await emailTecnico(password);
-    login = { ...tokens(await requisicao("/auth/v1/token?grant_type=password", { email, password }, null, null, signal)),
-      login: true, signal };
+    const corpo = { email, password, gotrue_meta_security: { captcha_token: captcha } };
+    login = { ...tokens(await requisicao(LOGIN, corpo, null, null, signal)), login: true, signal };
     [cadastro] = await autenticado(login, "/rest/v1/rpc/meu_cadastro", {});
     signal?.throwIfAborted();
   } catch (e) {
     if (signal?.aborted || e.message === REVOGADO) throw e;
+    if (e.captcha) throw new Error(REFAZER_VERIFICACAO);
     if (!login && e.status === 400) {
       sessao.erros = (sessao.erros || 0) + 1;
       if (sessao.erros >= 5) {
