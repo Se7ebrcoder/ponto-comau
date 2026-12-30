@@ -1,14 +1,14 @@
 import {
   carregar, carregarModelos, gravarModelo, NOMES_ANTIGOS, nPares as nParesDoModelo,
-  modoPares as modoParesDoModelo, temColunaPausa as temColunaPausaDoModelo, guardarDados, CHAVE_TEMA,
-  chaveRegistro, CHAVE_BOAS_VINDAS, apagarModelo, migrarListas, normalizarRegistros, PADRAO, chaveModelo,
-  CHAVE, CHAVE_ATUALIZANDO,
+  modoPares as modoParesDoModelo, temColunaPausa as temColunaPausaDoModelo, guardarDados, chaveRegistro,
+  CHAVE_BOAS_VINDAS, apagarModelo, migrarListas, normalizarRegistros, PADRAO, chaveModelo, CHAVE,
+  CHAVE_ATUALIZANDO,
 } from "./dados/armazenamento.js";
 import { gerarBackup, MAX_BACKUP, ErroBackup, validarBackup, mesclarGastos, gravarRestauracao } from "./dados/backup.js";
 import { gastosVisiveis, travado, lerGastos, CHAVE_GASTOS } from "./dados/gastos.js";
 import { MIME_XLSM, MIME_XLSX, paraBase64, deBase64 } from "./nucleo/arquivos.js";
 import {
-  chaveData, dataExtensa, horaAgora, curta, dataDe, MESES, SEMANA, pad, semAcento, dataBR, horaOk,
+  chaveData, dataExtensa, horaAgora, curta, dataDe, SEMANA, MESES, pad, semAcento, dataBR, horaOk,
 } from "./nucleo/datas.js";
 import {
   periodosVazios, periodosDoPonto, paresDoPonto, pausaMinutos, fmtHM, minutosTrabalhados, minutosDe,
@@ -18,33 +18,21 @@ import {
 import { registrosDoMes, registrosDoPeriodo } from "./nucleo/registros.js";
 import { sincronizarGastos, pendenciasGastos } from "./nuvem/gastos.js";
 import { registrarMudancas, estadoPainel, conectar, desconectar, enviarFila, aoMudarPainel } from "./nuvem/sincronizacao.js";
-import { conferirTamanho, lerPlanilha, analisar, VERSAO_ADAPTADOR, ErroAdaptador } from "./planilha/adaptador.js";
+import { conferirTamanho, lerPlanilha, analisar, VERSAO_ADAPTADOR } from "./planilha/adaptador.js";
 import { exportarMes, exportarPeriodo, criarComprovante } from "./planilha/exportacao.js";
-import { ErroGeracao } from "./planilha/geracao.js";
 import {
   rotuloPar as rotuloDoPar, listasDe as listasDoModelo, opcoesLista as opcoesDoModelo,
   rotuloOpcao as rotuloDaOpcao, padraoLista as padraoDoModelo, valorLista, aplicarAjustes, confLista,
 } from "./planilha/listas.js";
 import { telaGastos, acoesGastos, formularioGasto, exportarGastos } from "./telas/gastos.js";
+import { mostrarErro, avisar, abrirDialogo, mostrarInfo, mensagemDe, fecharDialogo } from "./ui/dialogos.js";
+import {
+  esc, $, cap, navegacaoMes, campoHora, escolherArquivo, entregarArquivos, baixarArquivos, mascaraHora,
+  completarHora,
+} from "./ui/dom.js";
+import { temaEscolhido, escolherTema, temaEfetivo, aplicarTema } from "./ui/tema.js";
 
 const ROTULO_GERAR = "Gerar planilha de horas";
-
-const $ = (sel, raiz = document) => raiz.querySelector(sel);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-
-// Máscara do campo de hora digitado: "1515" vira "15:15".
-function mascaraHora(el) {
-  const d = el.value.replace(/\D/g, "").slice(0, 4);
-  el.value = d.length > 2 ? `${d.slice(0, 2)}:${d.slice(2)}` : d;
-}
-// Ao sair do campo completa formas curtas: "9" → 09:00, "15" → 15:00, "930" → 09:30.
-function completarHora(el) {
-  const d = el.value.replace(/\D/g, "");
-  if (!d) return;
-  const n = d.length <= 2 ? d.padStart(2, "0") + "00" : d.padStart(4, "0");
-  el.value = `${n.slice(0, 2)}:${n.slice(2, 4)}`;
-}
 
 // ---------- Backup ----------
 const ARQUIVO_BACKUP = "backup-pontos.json";
@@ -121,24 +109,6 @@ async function pedirPersistencia() {
   try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch { /* opcional */ }
 }
 
-// ---------- Tema: automático (segue o aparelho), claro ou escuro ----------
-const midiaEscura = matchMedia("(prefers-color-scheme: dark)");
-function temaEscolhido() {
-  try { return localStorage.getItem(CHAVE_TEMA) || "auto"; } catch { return "auto"; }
-}
-const temaEfetivo = () => { const t = temaEscolhido(); return t === "auto" ? (midiaEscura.matches ? "dark" : "light") : t; };
-function aplicarTema() {
-  const t = temaEfetivo();
-  document.documentElement.dataset.theme = t;
-  $('meta[name="theme-color"]').content = t === "light" ? "#f5f7fa" : "#0a0c11";
-}
-function escolherTema(t) {
-  try { localStorage.setItem(CHAVE_TEMA, t); } catch { /* vale só nesta sessão */ }
-  aplicarTema();
-  if (ui.aba === "ajustes") render();
-}
-midiaEscura.addEventListener("change", () => { if (temaEscolhido() === "auto") aplicarTema(); });
-
 // ---------- Estado da interface ----------
 const hoje = new Date();
 const ui = { aba: "inicio", ano: hoje.getFullYear(), mes: hoje.getMonth() + 1, cliente: clienteInicial() };
@@ -197,7 +167,7 @@ function render() {
     ajustes: ["Ajustes", "Preferências do app", telaAjustes, ""],
   };
   if (ui.aba === "gastos") telas.gastos = ["Gastos", "Para reembolso",
-    () => telaGastos(ui, esc, navegacaoMes()), acoesGastos(ui)];
+    () => telaGastos(ui, esc, navegacaoMes(ui)), acoesGastos(ui)];
   if (ui.aba === "gasto") telas.gasto = [editorGasto.titulo, "Para reembolso", editorGasto.tela, editorGasto.acoes];
   const [titulo, sub, tela, acoes] = telas[ui.aba];
   $(".app").dataset.tela = ui.aba;
@@ -381,11 +351,6 @@ function marcarAgora() {
 }
 
 // ---------- Tela: Registrar ----------
-// Campo de hora digitado no teclado numérico do celular (em vez do seletor de rolagem).
-// O exemplo "–:–" (um traço de cada lado, sem ligadura da fonte) e o cursor do campo vazio são desenhados pelo app, com os dois pontos no centro exato.
-const campoHora = (id, valor, rotulo) => `<span class="hora-caixa"><input type="text" id="${id}" class="hora" value="${esc(valor)}"
-  inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder=" " autocomplete="off" enterkeyhint="next" aria-label="${esc(rotulo)}"><span class="hora-exemplo" aria-hidden="true"><span>–</span><span class="dp">:<i class="cursor-falso"></i></span><span>–</span></span></span>`;
-
 const linhaHora = (campo, valor, rotulo) => `<div class="linha">
         <span class="lbl cresce">${rotulo}</span>
         ${campoHora(`f-${campo}`, valor, rotulo)}
@@ -590,15 +555,6 @@ function excluirRegistro() {
 }
 
 // ---------- Tela: Registros ----------
-function navegacaoMes() {
-  const seta = (d) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
-  return `<div class="nav-mes">
-      <button class="icone-btn" data-acao="mes-anterior" aria-label="Mês anterior">${seta("M15 18l-6-6 6-6")}</button>
-      <span>${MESES[ui.mes - 1]} de ${ui.ano}</span>
-      <button class="icone-btn" data-acao="mes-seguinte" aria-label="Próximo mês">${seta("M9 18l6-6-6-6")}</button>
-    </div>`;
-}
-
 function telaRegistros() {
   const { ano, mes } = ui;
   const lista = registrosDoMes(dados.registros, ui.cliente, ano, mes);
@@ -621,7 +577,7 @@ function telaRegistros() {
       </button></li>`;
   }).join("");
 
-  return `${navegacaoMes()}
+  return `${navegacaoMes(ui)}
     <div class="estatisticas">
       <div><span class="rotulo">Dias</span><span class="estat">${completos.length}</span></div>
       <div><span class="rotulo">Horas</span><span class="estat">${fmtHM(minutos)}</span></div>
@@ -956,29 +912,6 @@ async function gerarPorPeriodo() {
   }
 }
 
-// Abre o "Compartilhar" do iPhone com os arquivos (Salvar em Arquivos, WhatsApp, e-mail...).
-// Sem suporte a compartilhar (ex.: computador), baixa os arquivos.
-async function entregarArquivos(arquivos) {
-  if (navigator.canShare?.({ files: arquivos })) {
-    try { await navigator.share({ files: arquivos }); return true; }
-    catch (e) { if (e.name === "AbortError") return false; }
-  }
-  await baixarArquivos(arquivos);
-  return true;
-}
-
-async function baixarArquivos(arquivos) {
-  for (const arquivo of arquivos) {
-    const url = URL.createObjectURL(arquivo);
-    const a = Object.assign(document.createElement("a"), { href: url, download: arquivo.name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-    await new Promise((r) => setTimeout(r, 400));
-  }
-}
-
 // ---------- Comprovante do mês ----------
 async function gerarSoComprovante() {
   const { ano, mes } = ui;
@@ -1024,16 +957,6 @@ async function prepararModelos() {
     } catch { /* sem perfil, a tela usa início, fim e pausa; a planilha pede um modelo novo ao gerar */ }
   }
   return mudou;
-}
-
-function escolherArquivo(aceita) {
-  return new Promise((resolve) => {
-    const input = $("#arquivo");
-    input.value = "";
-    input.accept = aceita;
-    input.onchange = () => resolve(input.files[0] || null);
-    input.click();
-  });
 }
 
 // ---------- Aviso de privacidade (LGPD) ----------
@@ -1534,47 +1457,9 @@ async function restaurarBackup() {
   enviarGastos();
 }
 
-// ---------- Diálogos e avisos ----------
-function abrirDialogo(html) {
-  const d = $("#dialogo");
-  d.innerHTML = html;
-  // Foca o título, e não o primeiro campo, para o iPhone não abrir teclado/calendário sozinho.
-  // O autofocus vale já na abertura: sem ele, o showModal foca o primeiro campo antes de nós.
-  const titulo = d.querySelector("h2");
-  if (titulo) { titulo.tabIndex = -1; titulo.autofocus = true; }
-  if (!d.open) d.showModal();
-  if (titulo) titulo.focus({ preventScroll: true });
-}
-function fecharDialogo() { $("#dialogo").close(); }
-
-function mostrarErro(titulo, mensagem) {
-  abrirDialogo(`<div class="folha">
-      <div class="icone-resultado falha"><svg viewBox="0 0 24 24"><path d="M12 8v5M12 16.5h.01"/></svg></div>
-      <h2>${esc(titulo)}</h2>
-      <p class="sub-folha" style="color:var(--texto)">${esc(mensagem)}</p>
-      <button class="primario" data-acao="fechar">Entendi</button>
-    </div>`);
-}
-
-// Aviso informativo (não é erro): mesmo formato, com ícone de informação.
-function mostrarInfo(titulo, mensagem) {
-  abrirDialogo(`<div class="folha">
-      <div class="icone-resultado info"><svg viewBox="0 0 24 24"><path d="M12 11v6M12 7.5h.01"/></svg></div>
-      <h2>${esc(titulo)}</h2>
-      <p class="sub-folha" style="color:var(--texto)">${esc(mensagem)}</p>
-      <button class="primario" data-acao="fechar">Entendi</button>
-    </div>`);
-}
-
-const mensagemDe = (e) => (e instanceof ErroAdaptador || e instanceof ErroGeracao ? e.message : `Erro inesperado: ${e.message || e}`);
-
-let avisoTimer;
-function avisar(texto) {
-  const el = $("#aviso");
-  el.textContent = texto;
-  el.classList.add("visivel");
-  clearTimeout(avisoTimer);
-  avisoTimer = setTimeout(() => el.classList.remove("visivel"), 2000);
+function mudarTema(t) {
+  escolherTema(t);
+  if (ui.aba === "ajustes") render();
 }
 
 // ---------- Eventos ----------
@@ -1611,8 +1496,8 @@ document.addEventListener("click", (e) => {
     "voltar-gastos": () => editorGasto.fechar(),
     "exportar-gastos": () => exportarGastos(ui, { $, esc, abrirDialogo, fecharDialogo, avisar, baixarArquivos }),
     periodo: abrirPeriodo, "gerar-periodo": gerarPorPeriodo,
-    "alternar-tema": () => escolherTema(temaEfetivo() === "dark" ? "light" : "dark"),
-    tema: () => escolherTema(alvo.dataset.valor),
+    "alternar-tema": () => mudarTema(temaEfetivo() === "dark" ? "light" : "dark"),
+    tema: () => mudarTema(alvo.dataset.valor),
     "pausa-padrao": () => { dados.config.jantarPadrao = !dados.config.jantarPadrao; if (salvar()) render(); },
     "novo-item": () => abrirNovoItem(alvo.dataset.col),
     "salvar-item": () => salvarItem(alvo.dataset.col, alvo.dataset.destino || ""),
