@@ -44,7 +44,7 @@ carregarEstado();
 registrarTelas({
   inicio: () => ["Início", "", telaInicio, "", atualizarRelogio],
   registrar: () => ["Registrar", cap(dataExtensa(new Date())), telaRegistrar,
-      '<button class="link mudo" data-acao="limpar">Limpar</button><button class="primario" data-acao="salvar">Salvar</button>', atualizarCalculo],
+    '<button class="link mudo" data-acao="limpar">Limpar</button><button class="primario" data-acao="salvar">Salvar</button>', atualizarCalculo],
   registros: () => ["Registros", "Horas do mês", telaRegistros, `<button class="primario" data-acao="gerar">${ROTULO_GERAR}</button>`, atualizarBotaoGerar],
   ajustes: () => ["Ajustes", "Preferências do app", ajustes, ""],
   gastos: () => ["Gastos", "Para reembolso", () => telaGastos(ui, esc, navegacaoMes(ui)), acoesGastos(ui)],

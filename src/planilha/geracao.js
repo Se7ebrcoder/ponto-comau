@@ -1,7 +1,7 @@
 // Geração da planilha a partir do perfil do adaptador: grava os pontos nas colunas descobertas,
 // mantém fórmulas e formatação do modelo e recalcula os valores das fórmulas.
 import { analisarFormula, avaliar, NaoSuportado } from "./formulas.js";
-import { lerPlanilha, analisar, conferirColunas, colNum, colLetra } from "./adaptador.js";
+import { lerPlanilha, analisar, conferirColunas, colNum } from "./adaptador.js";
 
 export class ErroGeracao extends Error {}
 
