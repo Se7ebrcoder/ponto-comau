@@ -303,7 +303,10 @@ let timerRelogio;
 function pontoDeHoje(agora) {
   const data = chaveData(agora);
   const salvo = dados.registros[chaveRegistro(data, ui.cliente)];
-  return salvo ? formDe(salvo) : formNovo(data);
+  const f = salvo ? formDe(salvo) : formNovo(data);
+  // Pausa escolhida na tela Início antes da primeira batida do dia.
+  if (!salvo && ui.pausaHoje?.data === data) f.jantar = ui.pausaHoje.jantar;
+  return f;
 }
 
 function proximaBatida(f) {
@@ -355,7 +358,13 @@ function telaInicio() {
       <div class="situacao num ${entrada ? "andamento" : f.original ? "concluido" : ""}" data-entrada="${esc(entrada)}">${situacao}</div>
       <dl class="horas-hoje num">${campos}</dl>
       <div class="pausa-hoje">
-        <span>${pausa ? `Pausa de ${pausa} min` : "Sem pausa"}</span>
+        ${!f.periodos && temColunaPausa() ? `<div class="escolha-pausa">
+          <span>Pausa (min)</span>
+          <div class="seg" role="group" aria-label="Pausa">
+            <button data-acao="pausa-hoje" data-valor="0" aria-pressed="${!pausa}">0</button>
+            <button data-acao="pausa-hoje" data-valor="60" aria-pressed="${!!pausa}">60</button>
+          </div>
+        </div>` : `<span>${pausa ? `Pausa de ${pausa} min` : "Sem pausa"}</span>`}
         ${f.original ? '<button class="link" data-acao="limpar-hoje">Limpar</button>' : atalhoTurnoAnterior(agora)}
       </div>
       ${proxima < 0 ? '<div class="salvo">Ponto salvo</div>' :
@@ -384,6 +393,16 @@ function atualizarRelogio() {
     situacao.textContent = minutos < 0 ? `Início às ${entrada}` : `Em andamento há ${fmtHM(minutos)}`;
   }
   timerRelogio = setTimeout(atualizarRelogio, 60000 - Date.now() % 60000);
+}
+
+function escolherPausaHoje(jantar) {
+  const agora = new Date();
+  const f = pontoDeHoje(agora);
+  if (f.data !== $(".inicio").dataset.data) return render();
+  if (!f.original) { ui.pausaHoje = { data: f.data, jantar }; return render(); }
+  if (f.jantar === jantar && !f.almocoSaida) return;
+  Object.assign(f, { jantar, almocoSaida: "", almocoVolta: "" });
+  if (gravarRegistro(f)) { avisar(jantar ? "Pausa de 60 min salva" : "Sem pausa"); render(); }
 }
 
 function marcarAgora() {
@@ -1601,6 +1620,7 @@ document.addEventListener("click", (e) => {
   const acoes = {
     marcar: marcarAgora,
     "limpar-hoje": excluirRegistro,
+    "pausa-hoje": () => escolherPausaHoje(alvo.dataset.valor === "60"),
     detalhes: () => navegar("registrar", { outrosClientes: false }),
     agora: () => { $(`#f-${alvo.dataset.campo}`).value = horaAgora(); form.alterado = true; atualizarCalculo(); },
     "agora-periodo": () => {
