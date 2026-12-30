@@ -278,3 +278,13 @@ body:has(.etiqueta-teste) .app { padding-top: calc(env(safe-area-inset-top) + 24
 /* ---------- Sem planilha cadastrada ---------- */
 .cartao-convite { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 18px; padding: 16px; border: 1px solid var(--borda-forte); background: var(--folha); border-radius: 16px; }
 .cartao-convite .primario { flex: none; height: 46px; margin-top: 6px; }
+/* Caixas de horário editáveis na tela Início */
+.hora-hoje { display: block; cursor: text; }
+.hora-hoje:focus-within, .par-hoje:focus-within { border-color: var(--destaque); }
+.horas-hoje .hora-caixa { width: 100%; min-height: 34px; box-shadow: none; }
+.horas-hoje .hora { padding: 0; font-size: 24px; text-align: left; }
+.horas-hoje .hora-exemplo { grid-template-columns: auto auto 1fr; font-size: 24px; justify-content: start; }
+.horas-hoje .hora-exemplo span:first-child { text-align: left; }
+.par-hoje .hora-caixa { width: 5ch; }
+.par-hoje .hora, .par-hoje .hora-exemplo { font-size: 19px; text-align: center; }
+.par-hoje .hora-exemplo { grid-template-columns: 1fr auto 1fr; }

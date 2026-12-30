@@ -339,10 +339,11 @@ function telaInicio() {
   const pausa = f.periodos ? 0 : pausaMinutos(f);
   const entrada = entradaAberta(f);
   const situacao = !f.original ? "Nenhum ponto hoje" : entrada ? "" : `Hoje: ${fmtHM(minutosTrabalhados(f))} h registradas`;
-  const campo = (nome, hora) => `<div class="hora-hoje"><dt>${nome}</dt><dd>${esc(hora || "--:--")}</dd></div>`;
+  // As caixas aceitam digitação: o horário é salvo ao sair do campo.
+  const campo = (nome, id, hora) => `<label class="hora-hoje"><dt>${nome}</dt><dd>${campoHora(id, hora || "", nome)}</dd></label>`;
   const campos = f.periodos ? f.periodos.map(([de, ate], i) => `
-      <div class="par-hoje"><dt>${esc(rotuloPar(i))}</dt><dd>${esc(de || "--:--")}</dd><dd>${esc(ate || "--:--")}</dd></div>`).join("")
-    : campo("Início", f.inicio) + campo("Fim", f.fim);
+      <div class="par-hoje"><dt>${esc(rotuloPar(i))}</dt><dd>${campoHora(`h-p${i}-0`, de || "", `${rotuloPar(i)}: de`)}</dd><dd>${campoHora(`h-p${i}-1`, ate || "", `${rotuloPar(i)}: até`)}</dd></div>`).join("")
+    : campo("Início", "h-inicio", f.inicio) + campo("Fim", "h-fim", f.fim);
   return `<section class="inicio" aria-label="Início" data-data="${f.data}">
     <div class="mostrador" aria-hidden="true">
       <div class="disco">
@@ -403,6 +404,34 @@ function escolherPausaHoje(jantar) {
   if (f.jantar === jantar && !f.almocoSaida) return;
   Object.assign(f, { jantar, almocoSaida: "", almocoVolta: "" });
   if (gravarRegistro(f)) { avisar(jantar ? "Pausa de 60 min salva" : "Sem pausa"); render(); }
+}
+
+// Horário digitado numa caixa da tela Início: grava o ponto de hoje.
+function salvarHoraHoje(el) {
+  const agora = new Date();
+  const f = pontoDeHoje(agora);
+  if (f.data !== $(".inicio").dataset.data) return render();
+  const valor = el.value.trim();
+  const par = /^h-p(\d+)-([01])$/.exec(el.id);
+  if (par) {
+    if (!f.periodos?.[+par[1]]) return render();
+    if (f.periodos[+par[1]][+par[2]] === valor) return;
+    f.periodos[+par[1]][+par[2]] = valor;
+    Object.assign(f, resumoPeriodos(f.periodos), { jantar: false });
+  } else {
+    const nome = el.id === "h-inicio" ? "inicio" : "fim";
+    if ((f[nome] || "") === valor) return;
+    f[nome] = valor;
+  }
+  if (!temHorarioDigitado(f)) return f.original ? excluirRegistro() : render();
+  // Redesenha depois que o foco chegar ao próximo campo, para não interromper a digitação.
+  const redesenhar = () => setTimeout(() => {
+    const foco = document.activeElement?.id;
+    render();
+    if (foco?.startsWith("h-")) $(`#${foco}`)?.focus();
+  });
+  if (gravarRegistro(f)) { avisar(f.fim || f.periodos ? "Ponto salvo" : `Início salvo às ${f.inicio}`); redesenhar(); }
+  else redesenhar();
 }
 
 function marcarAgora() {
@@ -1675,6 +1704,13 @@ document.addEventListener("click", (e) => {
 });
 
 document.addEventListener("input", (e) => {
+  if (ui.aba === "inicio" && e.target.id?.startsWith("h-") && e.target.classList.contains("hora")) {
+    mascaraHora(e.target);
+    const campos = [...document.querySelectorAll(".inicio .hora")];
+    const proximo = campos[campos.indexOf(e.target) + 1];
+    if (horaOk(e.target.value) && proximo && !proximo.value) proximo.focus();
+    return;
+  }
   if (ui.aba !== "registrar" || !e.target.id?.startsWith("f-") || e.target.id === "f-data") return;
   form.alterado = true;
   if (e.target.classList.contains("hora")) {
@@ -1695,6 +1731,10 @@ document.addEventListener("change", (e) => {
   if (e.target.tagName === "SELECT" && "atual" in e.target.dataset) e.target.dataset.atual = e.target.value;
   // Padrões de Ajustes: salvam sozinhos ao escolher (sem botão Salvar).
   if (e.target.id?.startsWith("a-lista-")) { if (salvarAjustes(e.target)) avisar("Padrão salvo"); return; }
+  if (ui.aba === "inicio" && e.target.id?.startsWith("h-") && e.target.classList?.contains("hora")) {
+    completarHora(e.target);
+    return salvarHoraHoje(e.target);
+  }
   if (ui.aba !== "registrar") return;
   if (e.target.id === "f-data") return escolherData(e.target.value);
   if (e.target.classList?.contains("hora")) completarHora(e.target);
