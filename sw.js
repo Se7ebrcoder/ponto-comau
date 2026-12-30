@@ -13,6 +13,7 @@ const ARQUIVOS = [
   "src/dados/armazenamento.js",
   "src/ui/dom.js", "src/ui/dialogos.js", "src/ui/tema.js",
   "src/estado.js",
+  "src/telas/inicio.js", "src/telas/registrar.js", "src/telas/registros.js",
   "vendor/jszip.min.js", "fonts/manrope-latin-wght-normal.woff2",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/logo.jpg",
 ];

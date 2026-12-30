@@ -6,7 +6,6 @@ import { chaveData, curta } from "./nucleo/datas.js";
 import {
   periodosVazios, periodosDoPonto, validarPeriodos as validarPares, validarTurno, pontoSobreposto,
 } from "./nucleo/horas.js";
-import { registrosDoMes } from "./nucleo/registros.js";
 import { registrarMudancas } from "./nuvem/sincronizacao.js";
 import {
   rotuloPar as rotuloDoPar, listasDe as listasDoModelo, opcoesLista as opcoesDoModelo,
@@ -187,7 +186,6 @@ export function render() {
   $("#conteudo").innerHTML = (["gasto", "gastos"].includes(ui.aba) ? "" : seletorCliente()) + tela();
   $("#acoes").innerHTML = acoes;
   montar?.();
-  if (ui.aba === "registros") $('[data-acao="gerar"]').disabled = !registrosDoMes(dados.registros, ui.cliente, ui.ano, ui.mes).length;
   atualizarFaixaBackup();
 }
 

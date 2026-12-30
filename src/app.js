@@ -1,35 +1,36 @@
 import {
-  chaveRegistro, CHAVE_BOAS_VINDAS, NOMES_ANTIGOS, apagarModelo, migrarListas, normalizarRegistros, PADRAO,
-  chaveModelo, CHAVE, CHAVE_ATUALIZANDO,
+  CHAVE_BOAS_VINDAS, NOMES_ANTIGOS, apagarModelo, migrarListas, normalizarRegistros, PADRAO, chaveModelo,
+  CHAVE, chaveRegistro, CHAVE_ATUALIZANDO,
 } from "./dados/armazenamento.js";
 import { gerarBackup, MAX_BACKUP, ErroBackup, validarBackup, mesclarGastos, gravarRestauracao } from "./dados/backup.js";
 import { gastosVisiveis, travado, lerGastos, CHAVE_GASTOS } from "./dados/gastos.js";
 import {
-  definirForm, formNovo, render, form, dados, ui, formDe, clientesConhecidos, rotuloPar, temColunaPausa,
-  gravarRegistro, excluirRegistro, nPares, clientesComModelo, modoPares, listasDe, campoLista, NOVO_ITEM,
-  nomeCliente, salvar, navegar, padraoLista, rotuloOpcao, pedirPersistencia, modelos, guardarModelo,
-  clienteInicial, variosClientes, ROTULO_GERAR, opcoesLista, validarPeriodos, restaurarDados, carregarEstado,
-  registrarTelas, trocarCliente,
+  render, ui, salvar, pedirPersistencia, navegar, clientesComModelo, nomeCliente, modelos, guardarModelo,
+  dados, definirForm, formNovo, clienteInicial, nPares, variosClientes, ROTULO_GERAR, clientesConhecidos,
+  listasDe, campoLista, padraoLista, modoPares, temColunaPausa, rotuloOpcao, opcoesLista, form,
+  validarPeriodos, restaurarDados, carregarEstado, registrarTelas, excluirRegistro, formDe, trocarCliente,
+  NOVO_ITEM,
 } from "./estado.js";
 import { MIME_XLSM, MIME_XLSX, paraBase64, deBase64 } from "./nucleo/arquivos.js";
-import {
-  chaveData, dataExtensa, horaAgora, curta, dataDe, SEMANA, MESES, pad, semAcento, dataBR, horaOk,
-} from "./nucleo/datas.js";
-import {
-  paresDoPonto, pausaMinutos, fmtHM, minutosTrabalhados, minutosDe, resumoPeriodos, temHorarioDigitado,
-  periodosDoPonto, viraDia, textoPeriodos, validarTurno,
-} from "./nucleo/horas.js";
-import { registrosDoMes, registrosDoPeriodo } from "./nucleo/registros.js";
+import { pad, chaveData, semAcento, dataDe, dataBR, MESES, dataExtensa, horaAgora, curta, horaOk } from "./nucleo/datas.js";
+import { fmtHM, validarTurno } from "./nucleo/horas.js";
+import { registrosDoPeriodo } from "./nucleo/registros.js";
 import { sincronizarGastos, pendenciasGastos } from "./nuvem/gastos.js";
 import { registrarMudancas, estadoPainel, conectar, desconectar, enviarFila, aoMudarPainel } from "./nuvem/sincronizacao.js";
 import { conferirTamanho, lerPlanilha, analisar, VERSAO_ADAPTADOR } from "./planilha/adaptador.js";
 import { exportarMes, exportarPeriodo, criarComprovante } from "./planilha/exportacao.js";
-import { valorLista, aplicarAjustes, confLista } from "./planilha/listas.js";
+import { aplicarAjustes, confLista } from "./planilha/listas.js";
 import { formularioGasto, telaGastos, acoesGastos, exportarGastos } from "./telas/gastos.js";
-import { avisar, abrirDialogo, mostrarInfo, mostrarErro, mensagemDe, fecharDialogo } from "./ui/dialogos.js";
 import {
-  campoHora, esc, cap, $, navegacaoMes, escolherArquivo, entregarArquivos, baixarArquivos, mascaraHora,
-  completarHora,
+  telaInicio, atualizarRelogio, pararRelogio, marcarAgora, escolherPausaHoje, salvarHoraHoje,
+} from "./telas/inicio.js";
+import {
+  lerFormulario, telaRegistrar, atualizarCalculo, abrirHoje, salvarRegistro, escolherData,
+} from "./telas/registrar.js";
+import { telaRegistros, atualizarBotaoGerar, mudarMes } from "./telas/registros.js";
+import { abrirDialogo, avisar, mostrarErro, mensagemDe, fecharDialogo } from "./ui/dialogos.js";
+import {
+  $, esc, escolherArquivo, entregarArquivos, baixarArquivos, cap, navegacaoMes, mascaraHora, completarHora,
 } from "./ui/dom.js";
 import { temaEscolhido, escolherTema, temaEfetivo, aplicarTema } from "./ui/tema.js";
 
@@ -41,378 +42,6 @@ const ADIAMENTO_BACKUP = 6 * 60 * 60 * 1000; // "Depois": o lembrete volta em 6 
 // No Android, o navegador pode gravar direto numa pasta; se não puder, o arquivo vai para Downloads.
 const ehAndroid = /Android/i.test(navigator.userAgent);
 const temPastaNoAparelho = ehAndroid && !!window.showDirectoryPicker;
-
-// Tela Registrar no dia de hoje: se hoje já tem ponto salvo, ele abre preenchido para editar.
-// Com outrosClientes, um ponto de hoje só de outro cliente troca para o layout dele (com aviso).
-function abrirHoje({ avisarAbertura = false, outrosClientes = false } = {}) {
-  definirForm(formNovo());
-  render();
-  const hoje = form.data;
-  const meu = dados.registros[chaveRegistro(hoje, ui.cliente)];
-  if (meu) {
-    definirForm({ ...formDe(meu), doCalendario: true });
-    render();
-    if (avisarAbertura) avisar(meu.fim || meu.periodos ? "Ponto de hoje aberto para editar" : `Ponto de hoje em aberto: início às ${meu.inicio}`);
-    return;
-  }
-  if (outrosClientes && clientesConhecidos().some((c) => c !== ui.cliente && dados.registros[chaveRegistro(hoje, c)])) escolherData(hoje);
-}
-
-// ---------- Tela: Início ----------
-let timerRelogio;
-function pararRelogio() { clearTimeout(timerRelogio); }
-
-function pontoDeHoje(agora) {
-  const data = chaveData(agora);
-  const salvo = dados.registros[chaveRegistro(data, ui.cliente)];
-  const f = salvo ? formDe(salvo) : formNovo(data);
-  // Pausa escolhida na tela Início antes da primeira batida do dia.
-  if (!salvo && ui.pausaHoje?.data === data) f.jantar = ui.pausaHoje.jantar;
-  return f;
-}
-
-function proximaBatida(f) {
-  if (f.periodos) return f.periodos.flat().findIndex((h) => !h);
-  return !f.inicio ? 0 : !f.fim ? 1 : -1;
-}
-
-function entradaAberta(f) {
-  if (!f.periodos) return f.fim ? "" : f.inicio;
-  const ultimo = paresDoPonto(f.periodos).at(-1);
-  return ultimo && !ultimo.ate ? ultimo.de : "";
-}
-
-// A batida rápida sempre pertence a hoje. Um turno ainda aberto de ontem
-// pode ser concluído no formulário da data original, inclusive após a meia-noite.
-function atalhoTurnoAnterior(agora) {
-  const ontem = new Date(agora);
-  ontem.setDate(ontem.getDate() - 1);
-  const data = chaveData(ontem);
-  const ponto = dados.registros[chaveRegistro(data, ui.cliente)];
-  if (!ponto || !entradaAberta(ponto)) return "";
-  return `<button class="link encostado" data-acao="editar" data-data="${data}">Concluir ponto de ontem</button>`;
-}
-
-function telaInicio() {
-  const agora = new Date();
-  const f = pontoDeHoje(agora);
-  const proxima = proximaBatida(f);
-  const rotulos = f.periodos ? ["entrada", "saída"] : ["início", "fim"];
-  const pausa = f.periodos ? 0 : pausaMinutos(f);
-  const entrada = entradaAberta(f);
-  const situacao = !f.original ? "Nenhum ponto hoje" : entrada ? "" : `Hoje: ${fmtHM(minutosTrabalhados(f))} h registradas`;
-  // As caixas aceitam digitação: o horário é salvo ao sair do campo.
-  const campo = (nome, id, hora) => `<label class="hora-hoje"><dt>${nome}</dt><dd>${campoHora(id, hora || "", nome)}</dd></label>`;
-  const campos = f.periodos ? f.periodos.map(([de, ate], i) => `
-      <div class="par-hoje"><dt>${esc(rotuloPar(i))}</dt><dd>${campoHora(`h-p${i}-0`, de || "", `${rotuloPar(i)}: de`)}</dd><dd>${campoHora(`h-p${i}-1`, ate || "", `${rotuloPar(i)}: até`)}</dd></div>`).join("")
-    : campo("Início", "h-inicio", f.inicio) + campo("Fim", "h-fim", f.fim);
-  return `<section class="inicio" aria-label="Início" data-data="${f.data}">
-    <div class="mostrador" aria-hidden="true">
-      <div class="disco">
-        <svg viewBox="0 0 100 100"></svg>
-        <img src="icons/logo.jpg" alt="">
-      </div>
-    </div>
-    <div class="relogio" aria-live="off">
-      <time id="hora-atual"></time>
-      <span>${cap(dataExtensa(agora))}</span>
-    </div>
-    <div class="ponto-hoje">
-      <div class="situacao num ${entrada ? "andamento" : f.original ? "concluido" : ""}" data-entrada="${esc(entrada)}">${situacao}</div>
-      <dl class="horas-hoje num">${campos}</dl>
-      <div class="pausa-hoje">
-        ${!f.periodos && temColunaPausa() ? `<div class="escolha-pausa">
-          <span>Pausa (min)</span>
-          <div class="seg" role="group" aria-label="Pausa">
-            <button data-acao="pausa-hoje" data-valor="0" aria-pressed="${!pausa}">0</button>
-            <button data-acao="pausa-hoje" data-valor="60" aria-pressed="${!!pausa}">60</button>
-          </div>
-        </div>` : `<span>${pausa ? `Pausa de ${pausa} min` : "Sem pausa"}</span>`}
-        ${f.original ? '<button class="link" data-acao="limpar-hoje">Limpar</button>' : atalhoTurnoAnterior(agora)}
-      </div>
-      ${proxima < 0 ? '<div class="salvo">Ponto salvo</div>' :
-        `<button class="primario" data-acao="marcar">Marcar ${rotulos[proxima % 2]} agora</button>`}
-      <button class="link detalhes" data-acao="detalhes">Preencher com detalhes</button>
-    </div>
-  </section>`;
-}
-
-function atualizarRelogio() {
-  clearTimeout(timerRelogio);
-  if (ui.aba !== "inicio" || document.hidden) return;
-  const agora = new Date();
-  if ($(".inicio").dataset.data !== chaveData(agora)) return render();
-  const minuto = agora.getMinutes();
-  const hora = Math.floor((agora.getHours() % 12) * 5 + minuto / 12);
-  $(".disco svg").innerHTML = Array.from({ length: 60 }, (_, i) => {
-    const classe = i === hora ? "ponteiro" : i <= minuto ? "passou" : "";
-    return `<line class="${classe}" x1="50" x2="50" y1="1.2" y2="${i % 5 ? 4 : 5.5}" transform="rotate(${i * 6} 50 50)"/>`;
-  }).join("");
-  $("#hora-atual").textContent = horaAgora(agora);
-  const situacao = $(".situacao");
-  const entrada = situacao.dataset.entrada;
-  if (entrada) {
-    const minutos = minutosDe(horaAgora(agora)) - minutosDe(entrada);
-    situacao.textContent = minutos < 0 ? `Início às ${entrada}` : `Em andamento há ${fmtHM(minutos)}`;
-  }
-  timerRelogio = setTimeout(atualizarRelogio, 60000 - Date.now() % 60000);
-}
-
-function escolherPausaHoje(jantar) {
-  const agora = new Date();
-  const f = pontoDeHoje(agora);
-  if (f.data !== $(".inicio").dataset.data) return render();
-  if (!f.original) { ui.pausaHoje = { data: f.data, jantar }; return render(); }
-  if (f.jantar === jantar && !f.almocoSaida) return;
-  Object.assign(f, { jantar, almocoSaida: "", almocoVolta: "" });
-  if (gravarRegistro(f)) { avisar(jantar ? "Pausa de 60 min salva" : "Sem pausa"); render(); }
-}
-
-// Horário digitado numa caixa da tela Início: grava o ponto de hoje.
-// Roda fora do evento "change": ele pode disparar no meio de um redesenho (o campo perde o foco ao sair da tela).
-function salvarHoraHoje(id, valor, dataTela) {
-  const agora = new Date();
-  const f = pontoDeHoje(agora);
-  if (f.data !== dataTela) return render();
-  valor = valor.trim();
-  const par = /^h-p(\d+)-([01])$/.exec(id);
-  if (par) {
-    if (!f.periodos?.[+par[1]]) return render();
-    if (f.periodos[+par[1]][+par[2]] === valor) return;
-    f.periodos[+par[1]][+par[2]] = valor;
-    Object.assign(f, resumoPeriodos(f.periodos), { jantar: false });
-  } else {
-    const nome = id === "h-inicio" ? "inicio" : "fim";
-    if ((f[nome] || "") === valor) return;
-    f[nome] = valor;
-  }
-  // Excluir só com a tela Início aberta: excluirRegistro decide o dia pela tela atual.
-  if (!temHorarioDigitado(f)) return f.original && ui.aba === "inicio" ? excluirRegistro() : render();
-  // Redesenha depois que o foco chegar ao próximo campo, para não interromper a digitação.
-  const foco = document.activeElement?.id;
-  if (gravarRegistro(f)) avisar(f.fim || f.periodos ? "Ponto salvo" : `Início salvo às ${f.inicio}`);
-  render();
-  if (foco?.startsWith("h-")) $(`#${foco}`)?.focus();
-}
-
-function marcarAgora() {
-  const agora = new Date();
-  const f = pontoDeHoje(agora);
-  const campo = proximaBatida(f);
-  if (f.data !== $(".inicio").dataset.data || campo < 0) return render();
-  const hora = horaAgora(agora);
-  if (f.periodos) {
-    f.periodos[Math.floor(campo / 2)][campo % 2] = hora;
-    Object.assign(f, resumoPeriodos(f.periodos), { jantar: false });
-  } else if (campo === 0) f.inicio = hora;
-  else f.fim = hora;
-  if (gravarRegistro(f)) render();
-}
-
-// ---------- Tela: Registrar ----------
-const linhaHora = (campo, valor, rotulo) => `<div class="linha">
-        <span class="lbl cresce">${rotulo}</span>
-        ${campoHora(`f-${campo}`, valor, rotulo)}
-        <button class="link" data-acao="agora" data-campo="${campo}">Agora</button>
-      </div>`;
-
-// Vários pares (ex.: manhã, tarde e noite): De/Até de cada par, com os nomes da planilha. "Agora" preenche o próximo vazio.
-function blocoPeriodos(f) {
-  const n = nPares();
-  if (!f.periodos || f.periodos.length !== n) f.periodos = periodosDoPonto(f, n);
-  const linha = (i) => `<span class="lbl">${esc(rotuloPar(i))}${i === n - 1 ? ' <span class="mais1" id="c-mais1" hidden>+1</span>' : ""}</span>
-        ${campoHora(`f-p${i}-de`, f.periodos[i][0], `${rotuloPar(i)}, de`)}
-        ${campoHora(`f-p${i}-ate`, f.periodos[i][1], `${rotuloPar(i)}, até`)}`;
-  return `<div class="linha">
-        <span class="lbl cresce">Horários</span>
-        <button class="link" data-acao="agora-periodo">Agora</button>
-      </div>
-      <div class="periodos">
-        <span></span><span class="dica">De</span><span class="dica">Até</span>
-        ${Array.from({ length: n }, (_, i) => linha(i)).join("")}
-      </div>`;
-}
-
-// Sem nenhuma planilha cadastrada: aviso fixo no topo da tela Registrar, com o botão de importar.
-const avisoSemPlanilha = () => (clientesComModelo().length ? "" : `<div class="cartao-convite">
-      <span class="lbl-forte">Nenhuma planilha cadastrada</span>
-      <span class="dica">Importe a planilha de horas do seu cliente para o app montar a tela de ponto e gerar a planilha do mês.</span>
-      <button class="primario" data-acao="modelo">Importar planilha</button>
-    </div>`);
-
-// Ao abrir o app sem planilha, pede para importar (uma vez por abertura; "Agora não" deixa só o aviso da tela).
-function pedirPlanilhaSeFaltar({ sempre = false } = {}) {
-  if (clientesComModelo().length || $("#dialogo").open) return;
-  try {
-    if (!sempre && sessionStorage.getItem(CHAVE_BOAS_VINDAS)) return;
-    sessionStorage.setItem(CHAVE_BOAS_VINDAS, "1");
-  } catch { /* sem armazenamento da sessão: pede mesmo assim */ }
-  abrirDialogo(`<div class="folha">
-      <h2>Bem-vindo ao Ponto Automisa</h2>
-      <p class="sub-folha">Para começar, importe a planilha de horas do seu cliente (pode ser de qualquer mês). O app analisa a planilha e monta a tela de ponto igual a ela. Ela fica guardada neste aparelho.</p>
-      <div class="pilha">
-        <button class="primario" data-acao="modelo">Importar planilha</button>
-        <button class="secundario" data-acao="restaurar">Já uso o app: restaurar um backup</button>
-        <button class="link mudo" style="width:100%;min-height:44px" data-acao="fechar">Agora não</button>
-      </div>
-    </div>`);
-}
-
-function telaRegistrar() {
-  const f = form;
-  const pares = modoPares();
-  const comPausa = f.jantar || (f.almocoSaida && f.almocoVolta);
-  return `${avisoSemPlanilha()}<div class="total">
-      <span class="rotulo">Horas trabalhadas</span>
-      <span class="grande" id="c-horas">00:00 h</span>
-      <span class="rotulo num" id="c-sub">0 min</span>
-    </div>
-    <div>
-      <label class="linha linha-data">
-        <span class="lbl">Data</span>
-        <span class="valor" id="c-data"></span>
-        <input type="date" id="f-data" value="${esc(f.data)}" aria-label="Data">
-      </label>
-      ${pares ? blocoPeriodos(f) : `${linhaHora("inicio", f.inicio, "Início")}
-      <div class="linha">
-        <span class="lbl cresce">Fim <span class="mais1" id="c-mais1" hidden>+1</span></span>
-        ${campoHora("f-fim", f.fim, "Fim")}
-        <button class="link" data-acao="agora" data-campo="fim">Agora</button>
-      </div>`}
-      ${pares || !temColunaPausa() ? "" : `<div class="linha">
-        <span class="lbl">Pausa (min)</span>
-        <div class="seg" role="group" aria-label="Pausa">
-          <button data-acao="pausa" data-valor="0" aria-pressed="${!comPausa}">0</button>
-          <button data-acao="pausa" data-valor="60" aria-pressed="${!!comPausa}">60</button>
-        </div>
-      </div>`}
-      ${listasDe().map((ls) => `<div class="linha empilhada">
-        <span class="lbl">${esc(ls.rotulo)}</span>
-        ${campoLista(ls, `f-lista-${ls.col}`, f.listas?.[ls.col], ls.rotulo)}
-      </div>`).join("")}
-      <div class="linha">
-        <input id="f-obs" class="nota" value="${esc(f.obs)}" maxlength="120" placeholder="Observação (opcional, vai para a planilha)" aria-label="Observação">
-      </div>
-    </div>
-    <p class="estado">${f.original ? `Editando o registro de ${curta(f.original)}` : "Novo registro"}</p>
-    ${f.original ? '<button class="link perigo" data-acao="excluir">Excluir este dia</button>' : ""}`;
-}
-
-function lerFormulario() {
-  form.data = $("#f-data").value;
-  form.obs = $("#f-obs").value.trim();
-  form.listas = { ...(form.listas || {}) };
-  for (const el of document.querySelectorAll('[id^="f-lista-"]')) if (el.value !== NOVO_ITEM) form.listas[el.dataset.col] = el.value;
-  if (modoPares()) {
-    form.periodos = Array.from({ length: nPares() }, (_, i) => [$(`#f-p${i}-de`).value, $(`#f-p${i}-ate`).value]);
-    Object.assign(form, resumoPeriodos(form.periodos), { jantar: false });
-    return;
-  }
-  form.inicio = $("#f-inicio").value;
-  form.fim = $("#f-fim").value;
-}
-
-function atualizarCalculo() {
-  lerFormulario();
-  const min = minutosTrabalhados(form);
-  $("#c-horas").textContent = `${fmtHM(min)} h`;
-  $("#c-sub").textContent = `${min} min`;
-  $("#c-data").textContent = form.data ? dataDe(form.data).toLocaleDateString("pt-BR", { day: "numeric", month: "short", year: "numeric" }) : "—";
-  $("#c-mais1").hidden = !viraDia(form);
-}
-
-// Ao escolher um dia no calendário: se já há ponto salvo nele, abre para editar; se o ponto é de outro
-// cliente, avisa e troca para o layout desse cliente. Sem ponto, os campos ficam em branco para um ponto novo.
-function escolherData(data) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) { atualizarCalculo(); return; }
-  lerFormulario();
-  const doDia = (c) => dados.registros[chaveRegistro(data, c)];
-  const outros = clientesConhecidos().filter((c) => c !== ui.cliente && doDia(c));
-  const cliente = doDia(ui.cliente) ? ui.cliente : outros[0];
-  const digitou = !form.original && form.alterado && temHorarioDigitado(form);
-  if (!cliente) {
-    // Dia sem ponto: ponto novo. O que já foi digitado num ponto novo continua; um ponto aberto para edição sai.
-    if (form.original) { definirForm(formNovo(data)); render(); } else atualizarCalculo();
-    return;
-  }
-  if (digitou && !confirm(`O dia ${curta(data)} já tem ponto salvo${cliente !== ui.cliente ? ` da ${nomeCliente(cliente)}` : ""}. Abrir esse ponto para editar?\n\nOs horários que você digitou agora serão descartados.`)) {
-    // Fica com o que foi digitado, na data escolhida (ao salvar, o app avisa que o dia já tem ponto).
-    atualizarCalculo();
-    return;
-  }
-  const anterior = ui.cliente, trocou = cliente !== anterior;
-  if (trocou) { ui.cliente = cliente; dados.config.cliente = cliente; salvar(); }
-  definirForm({ ...formDe(doDia(cliente)), doCalendario: true });
-  render();
-  const tambem = clientesConhecidos().filter((c) => c !== cliente && doDia(c)).map((c) => nomeCliente(c));
-  if (trocou) {
-    // Quem trabalha para dois clientes no mesmo dia pode voltar e lançar o ponto do cliente que estava escolhido.
-    const outrosTambem = tambem.filter((n) => n !== nomeCliente(anterior));
-    abrirDialogo(`<div class="folha">
-        <div class="icone-resultado info"><svg viewBox="0 0 24 24"><path d="M12 11v6M12 7.5h.01"/></svg></div>
-        <h2>Ponto da ${esc(nomeCliente(cliente))}</h2>
-        <p class="sub-folha" style="color:var(--texto)">O dia ${curta(data)} já tem ponto da ${esc(nomeCliente(cliente))}. O app mudou para o layout da ${esc(nomeCliente(cliente))} e abriu esse ponto para você editar.${outrosTambem.length ? ` Este dia também tem ponto da ${outrosTambem.join(" e da ")}.` : ""}</p>
-        <div class="pilha">
-          <button class="primario" data-acao="fechar">Entendi</button>
-          <button class="secundario" data-acao="novo-no-dia" data-cliente="${esc(anterior)}" data-data="${esc(data)}">Lançar novo ponto da ${esc(nomeCliente(anterior))} neste dia</button>
-        </div>
-      </div>`);
-  } else {
-    avisar(`Ponto de ${curta(data)} aberto para editar`);
-    if (tambem.length) mostrarInfo("Outro cliente no mesmo dia", `O dia ${curta(data)} também tem ponto da ${tambem.join(" e da ")}. Para vê-lo, escolha o cliente no topo e a data de novo.`);
-  }
-}
-
-function salvarRegistro() {
-  lerFormulario();
-  const registro = gravarRegistro(form);
-  if (!registro) return;
-  const { data, inicio, fim } = registro;
-  const editando = form.original && !form.doCalendario;
-  avisar(fim ? `${curta(data)} salvo · ${fmtHM(minutosTrabalhados(registro))} h` : `Início salvo às ${inicio}`);
-  // O ponto salvo fica em Registros; a tela volta para hoje (preenchida se hoje já tem ponto).
-  if (editando) { definirForm(formNovo()); navegar("registros"); } else abrirHoje();
-}
-
-// ---------- Tela: Registros ----------
-function telaRegistros() {
-  const { ano, mes } = ui;
-  const lista = registrosDoMes(dados.registros, ui.cliente, ano, mes);
-  const completos = lista.filter((r) => r.inicio && r.fim);
-  const minutos = completos.reduce((s, r) => s + minutosTrabalhados(r), 0);
-
-  const itens = lista.map((r) => {
-    const d = dataDe(r.data);
-    const completo = r.inicio && r.fim;
-    const pausa = r.periodos ? textoPeriodos(r) : r.almocoSaida && r.almocoVolta ? `almoço ${r.almocoSaida}–${r.almocoVolta}` : r.jantar ? "pausa 60 min" : "sem pausa";
-    const opcao = listasDe().map((ls) => { const v = valorLista(r, ls); return v && v !== padraoLista(ls) ? rotuloOpcao(ls, v) : ""; }).filter(Boolean).join(" · ");
-    const meta = [pausa, opcao, r.obs].filter(Boolean).join(" · ");
-    return `<li><button class="reg" data-acao="editar" data-data="${esc(r.data)}" aria-label="Editar ${esc(curta(r.data))}">
-        <span class="reg-dia"><b>${d.getDate()}</b><small>${SEMANA[d.getDay()]}</small></span>
-        <span class="reg-meio">
-          <span class="reg-faixa">${esc(r.inicio || "--:--")} – ${esc(r.fim || "--:--")}${viraDia(r) ? ' <span class="mais1">+1</span>' : ""}</span>
-          <span class="reg-meta">${completo ? "" : '<span class="sem-fim">sem fim · </span>'}${esc(meta)}</span>
-        </span>
-        <span class="reg-valor">${completo ? `${fmtHM(minutosTrabalhados(r))} h` : ""}</span>
-      </button></li>`;
-  }).join("");
-
-  return `${navegacaoMes(ui)}
-    <div class="estatisticas">
-      <div><span class="rotulo">Dias</span><span class="estat">${completos.length}</span></div>
-      <div><span class="rotulo">Horas</span><span class="estat">${fmtHM(minutos)}</span></div>
-    </div>
-    ${lista.length ? `<div class="linha"><span class="lbl-forte cresce">Comprovante do mês</span><button class="link" data-acao="comprovante">Gerar imagem</button></div>` : ""}
-    <div class="linha"><span class="lbl-forte cresce">Conferência por período</span><button class="link" data-acao="periodo">Escolher datas</button></div>
-    ${lista.length ? `<ul class="lista">${itens}</ul>`
-      : `<div class="vazio"><span>Nenhum registro em ${MESES[mes - 1].toLowerCase()}.</span><button class="link encostado" data-aba="registrar">Registrar um dia</button></div>`}`;
-}
-
-function mudarMes(delta) {
-  const d = new Date(ui.ano, ui.mes - 1 + delta, 1);
-  [ui.ano, ui.mes] = [d.getFullYear(), d.getMonth() + 1];
-  render();
-}
 
 // ---------- Gastos ----------
 let editorGasto;
@@ -447,6 +76,24 @@ function enviarGastos() {
 }
 
 // ---------- Gerar planilha ----------
+// Ao abrir o app sem planilha, pede para importar (uma vez por abertura; "Agora não" deixa só o aviso da tela).
+function pedirPlanilhaSeFaltar({ sempre = false } = {}) {
+  if (clientesComModelo().length || $("#dialogo").open) return;
+  try {
+    if (!sempre && sessionStorage.getItem(CHAVE_BOAS_VINDAS)) return;
+    sessionStorage.setItem(CHAVE_BOAS_VINDAS, "1");
+  } catch { /* sem armazenamento da sessão: pede mesmo assim */ }
+  abrirDialogo(`<div class="folha">
+      <h2>Bem-vindo ao Ponto Automisa</h2>
+      <p class="sub-folha">Para começar, importe a planilha de horas do seu cliente (pode ser de qualquer mês). O app analisa a planilha e monta a tela de ponto igual a ela. Ela fica guardada neste aparelho.</p>
+      <div class="pilha">
+        <button class="primario" data-acao="modelo">Importar planilha</button>
+        <button class="secundario" data-acao="restaurar">Já uso o app: restaurar um backup</button>
+        <button class="link mudo" style="width:100%;min-height:44px" data-acao="fechar">Agora não</button>
+      </div>
+    </div>`);
+}
+
 // ---------- Modelo da planilha: importar, analisar e confirmar ----------
 // O app analisa qualquer planilha de horas (adaptador) e mostra o que entendeu antes de usar.
 let importacao = null;
@@ -1283,7 +930,7 @@ registrarTelas({
   inicio: () => ["Início", "", telaInicio, "", atualizarRelogio],
   registrar: () => ["Registrar", cap(dataExtensa(new Date())), telaRegistrar,
       '<button class="link mudo" data-acao="limpar">Limpar</button><button class="primario" data-acao="salvar">Salvar</button>', atualizarCalculo],
-  registros: () => ["Registros", "Horas do mês", telaRegistros, `<button class="primario" data-acao="gerar">${ROTULO_GERAR}</button>`],
+  registros: () => ["Registros", "Horas do mês", telaRegistros, `<button class="primario" data-acao="gerar">${ROTULO_GERAR}</button>`, atualizarBotaoGerar],
   ajustes: () => ["Ajustes", "Preferências do app", telaAjustes, ""],
   gastos: () => ["Gastos", "Para reembolso", () => telaGastos(ui, esc, navegacaoMes(ui)), acoesGastos(ui)],
   gasto: () => [editorGasto.titulo, "Para reembolso", editorGasto.tela, editorGasto.acoes, () => editorGasto.montar()],
