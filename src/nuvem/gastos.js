@@ -1,5 +1,8 @@
 import { painelGastos } from "./sincronizacao.js";
-import { lerGastos, gravarGastos, alterarGasto, lerNota, apagarNotas, travado } from "./gastos-dados.js";
+import { configurarContaGastos, lerGastos, gravarGastos, alterarGasto, lerNota, apagarNotas, travado } from "../dados/gastos.js";
+
+const contaAtual = () => painelGastos()?.funcionario;
+configurarContaGastos(contaAtual);
 
 const RPC = "/rest/v1/rpc/", NOTAS = "/storage/v1/object/notas";
 const extensoes = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
@@ -8,7 +11,7 @@ const daConta = (g, conta) => !g.conta || g.conta === conta;
 const pendente = g => !g.invalido && !travado(g) && (g.excluido || g.enviado !== g.rev);
 
 export function pendenciasGastos() {
-  const conta = painelGastos()?.funcionario;
+  const conta = contaAtual();
   if (!conta) return 0;
   try { return lerGastos().filter(g => daConta(g, conta) && pendente(g)).length; }
   catch { return null; }

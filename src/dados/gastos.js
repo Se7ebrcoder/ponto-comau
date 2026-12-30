@@ -1,11 +1,14 @@
-import { painelGastos } from "./sincronizacao.js";
-
 export const CHAVE_GASTOS = "ponto-comau.gastos";
 export const novoId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 24);
 export const travado = g => !!(g.trava || g.situacao === "a" || g.pago_em);
 export const reais = valor => valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 export const total = lista => lista.reduce((s, g) => s + Math.round(g.value * 100), 0) / 100;
 export const plural = (n, um, varios) => n + " " + (n === 1 ? um : varios);
+
+let contaAtual = () => undefined;
+export function configurarContaGastos(obterConta) {
+  contaAtual = obterConta;
+}
 
 export function lerGastos() {
   const lista = JSON.parse(localStorage.getItem(CHAVE_GASTOS) ?? "[]");
@@ -14,7 +17,7 @@ export function lerGastos() {
 }
 
 export function gastosVisiveis() {
-  const conta = painelGastos()?.funcionario;
+  const conta = contaAtual();
   try { return lerGastos().filter(g => !g.excluido && (!conta || !g.conta || g.conta === conta)); }
   catch { return []; } // A falta de armazenamento não impede abrir o restante do app.
 }
@@ -37,7 +40,7 @@ export function alterarGasto(g, mudancas) {
 export function salvarGasto(anterior, dados) {
   const lista = lerGastos();
   const i = lista.findIndex(g => g.id === anterior?.id);
-  const atual = lista[i], conta = painelGastos()?.funcionario;
+  const atual = lista[i], conta = contaAtual();
   if (anterior && (!atual || atual.rev !== anterior.rev || atual.excluido || travado(atual) ||
       (conta && atual.conta && conta !== atual.conta))) return false;
   const removidos = atual?.files.filter(f => !dados?.files.some(x => x.id === f.id)) ?? [];

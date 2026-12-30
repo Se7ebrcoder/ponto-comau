@@ -4,11 +4,12 @@ const VERSAO = "ponto-v44";
 const PREFIXO = "automisa:" + self.registration.scope + ":";
 const CACHE = PREFIXO + VERSAO;
 const ARQUIVOS = [
-  "gastos.js", "estilos/gastos.css", "gastos-dados.js", "gastos-nuvem.js", "gastos-relatorio.js",
-  "./", "index.html", "estilos/base.css", "app.js", "backup.js", "./sincronizacao.js", "manifest.webmanifest",
+  "gastos.js", "estilos/gastos.css", "gastos-relatorio.js",
+  "./", "index.html", "estilos/base.css", "app.js", "manifest.webmanifest",
   "src/nucleo/arquivos.js", "src/nucleo/datas.js", "src/nucleo/horas.js", "src/nucleo/registros.js",
   "src/planilha/adaptador.js", "src/planilha/formulas.js", "src/planilha/geracao.js",
   "src/planilha/exportacao.js", "src/planilha/comprovante.js",
+  "src/dados/backup.js", "src/dados/gastos.js", "src/nuvem/sincronizacao.js", "src/nuvem/gastos.js",
   "vendor/jszip.min.js", "fonts/manrope-latin-wght-normal.woff2",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/logo.jpg",
 ];

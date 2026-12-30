@@ -1,8 +1,8 @@
-import { MAX_BACKUP, ErroBackup, gerarBackup, validarBackup, gravarRestauracao, mesclarGastos } from "./backup.js";
-import { CHAVE_GASTOS, lerGastos, gastosVisiveis, travado } from "./gastos-dados.js";
-import { sincronizarGastos, pendenciasGastos } from "./gastos-nuvem.js";
+import { MAX_BACKUP, ErroBackup, gerarBackup, validarBackup, gravarRestauracao, mesclarGastos } from "./src/dados/backup.js";
+import { CHAVE_GASTOS, lerGastos, gastosVisiveis, travado } from "./src/dados/gastos.js";
+import { sincronizarGastos, pendenciasGastos } from "./src/nuvem/gastos.js";
 import { telaGastos, acoesGastos, formularioGasto, exportarGastos } from "./gastos.js";
-import { conectar, desconectar, estadoPainel, aoMudarPainel, registrarMudancas, enviarFila } from "./sincronizacao.js";
+import { conectar, desconectar, estadoPainel, aoMudarPainel, registrarMudancas, enviarFila } from "./src/nuvem/sincronizacao.js";
 import { MIME_XLSM, MIME_XLSX, deBase64 } from "./src/nucleo/arquivos.js";
 import { MESES, SEMANA, pad, semAcento, dataDe, dataBR, horaOk } from "./src/nucleo/datas.js";
 import {
