@@ -1,5 +1,6 @@
 node_modules/
 prototipo/
+referencia/
 tests/
 package.json
 package-lock.json

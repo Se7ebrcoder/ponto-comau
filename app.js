@@ -1,4 +1,7 @@
-import { MAX_BACKUP, ErroBackup, gerarBackup, validarBackup, gravarRestauracao } from "./backup.js";
+import { MAX_BACKUP, ErroBackup, gerarBackup, validarBackup, gravarRestauracao, mesclarGastos } from "./backup.js";
+import { CHAVE_GASTOS, lerGastos, gastosVisiveis, travado } from "./gastos-dados.js";
+import { sincronizarGastos, pendenciasGastos } from "./gastos-nuvem.js";
+import { telaGastos, acoesGastos, formularioGasto, exportarGastos } from "./gastos.js";
 import { conectar, desconectar, estadoPainel, aoMudarPainel, registrarMudancas, enviarFila } from "./sincronizacao.js";
 import { ErroPlanilha, minutosDe, batidasNGC, pausaMinutos } from "./xlsm.js";
 import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./adaptador.js";
@@ -240,6 +243,7 @@ function navegar(aba, { manterForm = false, outrosClientes = true } = {}) {
     abrirHoje({ avisarAbertura: !jaAberto, outrosClientes });
   } else render();
   $("#conteudo").scrollTop = 0;
+  if (aba === "gastos") enviarGastos();
 }
 
 // Tela Registrar no dia de hoje: se hoje já tem ponto salvo, ele abre preenchido para editar.
@@ -267,12 +271,16 @@ function render() {
     registros: ["Registros", "Horas do mês", telaRegistros, `<button class="primario" data-acao="gerar">${ROTULO_GERAR}</button>`],
     ajustes: ["Ajustes", "Preferências do app", telaAjustes, ""],
   };
+  if (ui.aba === "gastos") telas.gastos = ["Gastos", "Para reembolso",
+    () => telaGastos(ui, esc, navegacaoMes()), acoesGastos(ui)];
+  if (ui.aba === "gasto") telas.gasto = [editorGasto.titulo, "Para reembolso", editorGasto.tela, editorGasto.acoes];
   const [titulo, sub, tela, acoes] = telas[ui.aba];
   $(".app").dataset.tela = ui.aba;
   $("#cab-titulo").textContent = titulo;
   $("#cab-sub").textContent = sub;
-  $("#conteudo").innerHTML = seletorCliente() + tela();
+  $("#conteudo").innerHTML = (["gasto", "gastos"].includes(ui.aba) ? "" : seletorCliente()) + tela();
   $("#acoes").innerHTML = acoes;
+  if (ui.aba === "gasto") editorGasto.montar();
   if (ui.aba === "inicio") atualizarRelogio();
   if (ui.aba === "registrar") atualizarCalculo();
   if (ui.aba === "registros") $('[data-acao="gerar"]').disabled = !registrosDoMes(dados.registros, ui.cliente, ui.ano, ui.mes).length;
@@ -719,12 +727,20 @@ function excluirRegistro() {
 }
 
 // ---------- Tela: Registros ----------
+function navegacaoMes() {
+  const seta = (d) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
+  return `<div class="nav-mes">
+      <button class="icone-btn" data-acao="mes-anterior" aria-label="Mês anterior">${seta("M15 18l-6-6 6-6")}</button>
+      <span>${MESES[ui.mes - 1]} de ${ui.ano}</span>
+      <button class="icone-btn" data-acao="mes-seguinte" aria-label="Próximo mês">${seta("M9 18l6-6-6-6")}</button>
+    </div>`;
+}
+
 function telaRegistros() {
   const { ano, mes } = ui;
   const lista = registrosDoMes(dados.registros, ui.cliente, ano, mes);
   const completos = lista.filter((r) => r.inicio && r.fim);
   const minutos = completos.reduce((s, r) => s + minutosTrabalhados(r), 0);
-  const seta = (d) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
 
   const itens = lista.map((r) => {
     const d = dataDe(r.data);
@@ -742,11 +758,7 @@ function telaRegistros() {
       </button></li>`;
   }).join("");
 
-  return `<div class="nav-mes">
-      <button class="icone-btn" data-acao="mes-anterior" aria-label="Mês anterior">${seta("M15 18l-6-6 6-6")}</button>
-      <span>${MESES[mes - 1]} de ${ano}</span>
-      <button class="icone-btn" data-acao="mes-seguinte" aria-label="Próximo mês">${seta("M9 18l6-6-6-6")}</button>
-    </div>
+  return `${navegacaoMes()}
     <div class="estatisticas">
       <div><span class="rotulo">Dias</span><span class="estat">${completos.length}</span></div>
       <div><span class="rotulo">Horas</span><span class="estat">${fmtHM(minutos)}</span></div>
@@ -761,6 +773,38 @@ function mudarMes(delta) {
   const d = new Date(ui.ano, ui.mes - 1 + delta, 1);
   [ui.ano, ui.mes] = [d.getFullYear(), d.getMonth() + 1];
   render();
+}
+
+// ---------- Gastos ----------
+let editorGasto;
+function abrirGasto(id) {
+  const gasto = id && gastosVisiveis().find(g => g.id === id);
+  if (id && !gasto) return render();
+  const mes = `${ui.ano}-${pad(ui.mes)}`, hoje = chaveData(new Date());
+  editorGasto = formularioGasto(gasto, hoje.startsWith(mes) ? hoje : mes + "-01", {
+    $, esc, abrirDialogo, avisar,
+    voltar(mudou, data) {
+      editorGasto = null;
+      if (data) [ui.ano, ui.mes] = data.split("-").map(Number);
+      if (mudou) { salvar(); pedirPersistencia(); }
+      navegar("gastos");
+    },
+  });
+  navegar("gasto");
+}
+
+function enviarGastos() {
+  return sincronizarGastos(avisar, () => {
+    if (ui.aba === "gastos") render();
+    if (editorGasto?.id && !editorGasto.bloqueado) {
+      const atual = gastosVisiveis().find(g => g.id === editorGasto.id);
+      if (atual && travado(atual)) {
+        editorGasto.fechar();
+        avisar("O painel bloqueou o gasto. Confira a situação na lista.");
+      }
+    }
+    atualizarPainel();
+  });
 }
 
 // ---------- Gerar planilha ----------
@@ -1141,9 +1185,10 @@ function escolherArquivo(aceita) {
 // Texto genérico: o nome da empresa e o contato ficam com o responsável, nunca no código público.
 const AVISO_PRIVACIDADE = `
   <h3>Sem conexão com o painel</h3>
-  <p>Seus pontos, planilhas e backups ficam só neste aparelho. O app não envia nada para a internet.</p>
+  <p>Seus pontos, planilhas, gastos, notas e backups ficam só neste aparelho. O app não envia nada para a internet.</p>
   <h3>Ao conectar ao painel da empresa</h3>
   <p><b>O que é enviado:</b> a data, os horários, as pausas, as observações e as opções de cada ponto, e os modelos de planilha importados neste aparelho (com os dados que já estiverem neles, como nome, função e cliente).</p>
+  <p>Os gastos lançados e as fotos e PDFs das notas também vão para o painel, para conferência e reembolso.</p>
   <p><b>Para quê:</b> para a empresa que forneceu a sua chave conferir suas horas e gerar suas planilhas e comprovantes.</p>
   <p><b>Quem trata os dados:</b> a empresa que forneceu a chave é a responsável (controladora). Os dados ficam guardados em servidor no Brasil, contratado por ela. Só os administradores do painel, com senha e código de verificação, têm acesso. O painel só lê os pontos: quem altera é você, pelo app.</p>
   <p><b>Por quanto tempo:</b> enquanto você estiver conectado e, depois, pelo prazo que a empresa precisar guardar os registros de jornada pela lei.</p>
@@ -1160,7 +1205,8 @@ function abrirPrivacidade() {
 
 // ---------- Ajustes: painel da empresa ----------
 function secaoPainel() {
-  const { conectado, nome, ultimo_envio, pendentes, enviando, mensagem } = estadoPainel();
+  const { conectado, nome, ultimo_envio, pendentes: pontos, enviando, mensagem } = estadoPainel();
+  const pendentes = pontos + pendenciasGastos();
   if (!conectado) return `<div class="linha empilhada">
     <span class="lbl">${esc(mensagem || "Envie seus pontos automaticamente para o painel da empresa. Peça a sua chave ao responsável.")}</span>
     <button class="link" data-acao="conectar-painel">${mensagem ? "Conectar com nova chave" : "Conectar ao painel"}</button>
@@ -1188,7 +1234,7 @@ function atualizarPainel() {
 function abrirConexao() {
   abrirDialogo(`<form class="folha" id="conexao-painel">
     <h2>Conectar ao painel</h2>
-    <p class="sub-folha">Ao conectar, seus pontos e os modelos de planilha importados neste aparelho passam a ser enviados ao painel da empresa, que poderá gerar suas planilhas e comprovantes. Seus dados continuam também neste aparelho.</p>
+    <p class="sub-folha">Ao conectar, seus pontos, modelos de planilha, gastos e notas (fotos e PDFs) passam a ser enviados ao painel da empresa. Seus dados continuam também neste aparelho.</p>
     <details class="aviso-privacidade"><summary>Ler o aviso de privacidade completo</summary>${AVISO_PRIVACIDADE}</details>
     <label class="lbl-forte" for="chave-painel">Chave do painel</label>
     <input class="campo-texto" id="chave-painel" autocapitalize="characters" autocomplete="off" spellcheck="false" autocorrect="off" required>
@@ -1218,6 +1264,7 @@ function abrirConexao() {
       await pedido;
       fecharDialogo();
       avisar("Conectado ao painel");
+      enviarGastos();
     } catch (e) {
       erro.textContent = e instanceof DOMException ? "Confira a permissão de armazenamento do aparelho." : e.message;
       botao.disabled = false;
@@ -1234,9 +1281,10 @@ function desconectarPainel() {
 
 async function enviarAgora() {
   registrarMudancas(dados, modelos);
-  await enviarFila();
+  await Promise.all([enviarFila(), enviarGastos()]);
   const estado = estadoPainel();
-  if (estado.conectado && !estado.pendentes) avisar("Tudo enviado ao painel");
+  if (estado.conectado && !estado.pendentes && pendenciasGastos() === 0 && !gastosVisiveis().some(g => g.invalido || g.trava))
+    avisar("Tudo enviado ao painel");
 }
 
 // ---------- Tela: Ajustes ----------
@@ -1324,7 +1372,7 @@ function telaAjustes() {
       <span class="lbl-forte cresce">Restaurar de um backup</span>
       <button class="link" data-acao="restaurar">Restaurar</button>
     </div>
-    <p class="dica" style="margin:10px 0 0">${dicaBackup()} Ele contém seus dados e modelos: guarde em local privado.</p>
+    <p class="dica" style="margin:10px 0 0">${dicaBackup()} Inclui pontos, modelos e gastos, sem fotos ou PDFs das notas. Guarde em local privado.</p>
     <p class="estado" style="text-align:center;margin-top:28px">Ponto Automisa${versaoApp ? ` · versão ${versaoApp}` : ""} · ${Object.keys(dados.registros).length} dias registrados</p>`;
 }
 
@@ -1409,7 +1457,9 @@ async function fazerBackup({ trocarPasta = false } = {}) {
   fecharDialogo();
   // O arquivo de backup vai para onde você escolher.
   // Nome fixo: na mesma pasta, o arquivo novo substitui o anterior.
-  const conteudo = gerarBackup(dados, modelos);
+  let conteudo;
+  try { conteudo = gerarBackup(dados, modelos, lerGastos()); }
+  catch { return mostrarErro("Backup interrompido", "Não foi possível ler os dados locais dos gastos."); }
   const arquivo = new File([conteudo], ARQUIVO_BACKUP, { type: "application/json" });
   let ok = true;
   let falhaNaPasta = false;
@@ -1512,7 +1562,8 @@ let backupAdiadoAte = 0;
 
 function estadoBackup() {
   const c = dados.config;
-  if (!Object.keys(dados.registros).length) return null;
+  if (ui.aba === "gasto") return null;
+  if (!Object.keys(dados.registros).length && !gastosVisiveis().length) return null;
   if (c.lembreteBackup === null) return "convite";
   if (!c.lembreteBackup || Date.now() < backupAdiadoAte) return null;
   const ultimo = Date.parse(c.ultimoBackup) || 0;
@@ -1527,7 +1578,7 @@ function atualizarFaixaBackup() {
   if (!estado) { faixa.innerHTML = ""; return; }
   const ultimo = dados.config.ultimoBackup;
   const [titulo, texto, recusar, aceitar] = estado === "convite"
-    ? ["Ativar backup automático?", `A cada 24h o app lembra de salvar tudo ${lugarDoBackup()}.`, ["backup-recusar", "Agora não"], ["backup-ativar", "Ativar"]]
+    ? ["Ativar backup automático?", `A cada 24h o app lembra de salvar os dados ${lugarDoBackup()}. As notas ficam fora do backup.`, ["backup-recusar", "Agora não"], ["backup-ativar", "Ativar"]]
     : ["Há alterações sem backup", ultimo ? `Último backup em ${new Date(ultimo).toLocaleDateString("pt-BR")}.` : "Nenhum backup feito ainda.", ["backup-adiar", "Depois"], ["backup-lembrete", "Fazer backup"]];
   faixa.innerHTML = `<div class="pilha-v">
       <span class="lbl-forte">${titulo}</span>
@@ -1554,6 +1605,7 @@ function guiaBackup() {
   const aviso = usaPasta() || !ehAndroid ? "Cada backup substitui o anterior. Aparelho novo ou sem dados? Restaure antes." : "Aparelho novo ou sem dados? Restaure antes de fazer um novo backup.";
   abrirDialogo(`<div class="folha">
       <h2>Primeiro backup</h2>
+      <p class="sub-folha">O backup inclui os gastos. Para guardar também as fotos e os PDFs das notas, exporte o mês em Gastos.</p>
       <ol class="passos">${passos}</ol>
       <p class="sub-folha">${aviso}</p>
       <div class="pilha">
@@ -1574,7 +1626,7 @@ function definirLembreteBackup(ativo) {
 }
 
 async function restaurarBackup() {
-  let novos, proximo, qtd;
+  let novos, proximo, qtd, adicionados = 0;
   try {
     const arq = await escolherArquivo(".json,application/json");
     if (!arq) return;
@@ -1587,7 +1639,7 @@ async function restaurarBackup() {
     proximo = { registros, config };
     novos = backup.modelos;
     const quando = backup.data ? " de " + new Date(backup.data).toLocaleDateString("pt-BR") : "";
-    if (!confirm(`Restaurar ${qtd} registros e ${Object.keys(novos).length} modelos do backup${quando}? Os pontos e ajustes atuais serão substituídos. Modelos de outros clientes serão mantidos.`)) return;
+    if (!confirm(`Restaurar ${qtd} registros, ${backup.gastos.length} gastos e ${Object.keys(novos).length} modelos do backup${quando}? Os pontos e ajustes atuais serão substituídos. Gastos existentes e modelos de outros clientes serão mantidos. As notas não estão no backup.`)) return;
     for (const [id, m] of Object.entries(novos)) {
       // O perfil do JSON não é confiável, mesmo quando a versão coincide.
       try {
@@ -1606,6 +1658,11 @@ async function restaurarBackup() {
       }
     }
     const entradas = Object.entries(novos).map(([id, m]) => [chaveModelo(id), JSON.stringify(m)]);
+    if (backup.gastos.length) {
+      const atuais = lerGastos(), todos = mesclarGastos(atuais, backup.gastos);
+      adicionados = todos.length - atuais.length;
+      if (adicionados) entradas.push([CHAVE_GASTOS, JSON.stringify(todos)]);
+    }
     entradas.push([CHAVE, JSON.stringify(proximo)]);
     gravarRestauracao(localStorage, entradas);
   } catch (e) {
@@ -1618,7 +1675,8 @@ async function restaurarBackup() {
   ui.cliente = clienteInicial();
   form = formNovo();
   render();
-  avisar(`${qtd} registros restaurados`);
+  avisar(`${qtd} registros restaurados · ${adicionados} gastos adicionados`);
+  enviarGastos();
 }
 
 // ---------- Diálogos e avisos ----------
@@ -1693,6 +1751,10 @@ document.addEventListener("click", (e) => {
     editar: () => { form = formDe(dados.registros[chaveRegistro(alvo.dataset.data, ui.cliente)]); navegar("registrar", { manterForm: true }); },
     cliente: () => trocarCliente(alvo.dataset.valor),
     "mes-anterior": () => mudarMes(-1), "mes-seguinte": () => mudarMes(1), gerar, comprovante: gerarSoComprovante,
+    "novo-gasto": () => abrirGasto(),
+    "editar-gasto": () => abrirGasto(alvo.dataset.id),
+    "voltar-gastos": () => editorGasto.fechar(),
+    "exportar-gastos": () => exportarGastos(ui, { $, esc, abrirDialogo, fecharDialogo, avisar, baixarArquivos }),
     periodo: abrirPeriodo, "gerar-periodo": gerarPorPeriodo,
     "alternar-tema": () => escolherTema(temaEfetivo() === "dark" ? "light" : "dark"),
     tema: () => escolherTema(alvo.dataset.valor),
@@ -1776,6 +1838,7 @@ document.addEventListener("visibilitychange", () => {
   if (ui.aba === "inicio") atualizarRelogio();
   if (document.hidden) return;
   if (ui.aba === "registrar" && !form.alterado) navegar("registrar");
+  enviarGastos();
   atualizarFaixaBackup();
 });
 
@@ -1806,6 +1869,7 @@ function mostrarFaixaVersao() {
 }
 
 function atualizarAgora() {
+  if (ui.aba === "gasto" && !editorGasto.bloqueado && !confirm("Atualizar agora e descartar o gasto em edição?")) return;
   if (ui.aba === "registrar" && form.alterado && !confirm("Há um ponto sendo digitado que ainda não foi salvo. Se atualizar agora, ele será descartado.\n\nToque em Cancelar para salvar antes, ou em OK para atualizar.")) return;
   try { localStorage.setItem(CHAVE_ATUALIZANDO, String(Date.now())); } catch { /* segue sem o aviso de confirmação */ }
   location.reload();
@@ -1869,5 +1933,7 @@ navegar(ui.aba);
 aoMudarPainel(atualizarPainel);
 registrarMudancas(dados, modelos);
 window.addEventListener("online", enviarFila);
+window.addEventListener("online", enviarGastos);
+enviarGastos();
 // Modelos antigos são analisados uma vez (alguns instantes) e a tela passa a seguir a planilha de cada cliente.
 prepararModelos().then((mudou) => { if (mudou && (ui.aba !== "registrar" || !form.alterado)) navegar(ui.aba); pedirPlanilhaSeFaltar(); });

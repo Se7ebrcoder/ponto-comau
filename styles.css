@@ -216,7 +216,7 @@ h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 .primario:active { opacity: .85; }
 .secundario { flex: 1; height: 52px; border: 1px solid var(--borda-forte); border-radius: 14px; font-size: 16px; font-weight: 600; background: none; }
 
-.abas { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--borda); }
+.abas { flex: none; display: grid; grid-template-columns: repeat(5, 1fr); padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--borda); }
 .abas button { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; color: var(--mudo); }
 .abas button[aria-current="page"] { color: var(--texto); }
 .abas button[aria-current="page"] svg { color: var(--primaria); }

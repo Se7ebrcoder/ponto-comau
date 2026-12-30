@@ -54,15 +54,19 @@ class ErroHttp extends Error {
   }
 }
 
-async function post(caminho, corpo, token, tipo, signal) {
+async function requisicao(caminho, corpo, token, tipo, signal, metodo = "POST") {
   const headers = { apikey: SUPABASE_CHAVE_PUBLICA, "Content-Type": tipo || "application/json" };
   if (token) headers.Authorization = "Bearer " + token;
   if (tipo) headers["x-upsert"] = "true";
   const resposta = await fetch(SUPABASE_URL + caminho, {
-    method: "POST", headers, body: tipo ? corpo : JSON.stringify(corpo), signal, redirect: "error",
+    method: metodo, headers, body: tipo ? corpo : JSON.stringify(corpo), signal, redirect: "error",
   });
-  if (!resposta.ok) throw new ErroHttp(resposta.status);
-  if (!tipo) return resposta.json();
+  if (!resposta.ok) {
+    const erro = new ErroHttp(resposta.status);
+    try { erro.codigo = (await resposta.json()).message; } catch { /* resposta sem JSON */ }
+    throw erro;
+  }
+  if (!tipo && metodo !== "DELETE") return resposta.json();
 }
 
 function tokens({ access_token, refresh_token, expires_in }) {
@@ -80,9 +84,16 @@ function interromper(motivo) {
   notificar();
 }
 
-async function renovar(s) {
+// Pontos e gastos podem detectar a mesma expiração ao mesmo tempo.
+const renovacoes = new WeakMap();
+function renovar(s) {
+  if (!renovacoes.has(s)) renovacoes.set(s, renovarToken(s).finally(() => renovacoes.delete(s)));
+  return renovacoes.get(s);
+}
+
+async function renovarToken(s) {
   try {
-    const resposta = await post("/auth/v1/token?grant_type=refresh_token", { refresh_token: s.refresh_token }, null, null, s.signal);
+    const resposta = await requisicao("/auth/v1/token?grant_type=refresh_token", { refresh_token: s.refresh_token }, null, null, s.signal);
     verificarSessao(s);
     Object.assign(s, tokens(resposta));
     if (s === sessao) gravar(PAINEL, s);
@@ -97,23 +108,35 @@ async function renovar(s) {
   }
 }
 
-async function autenticado(s, caminho, corpo, tipo) {
+async function autenticado(s, caminho, corpo, tipo, metodo, gasto = false) {
   verificarSessao(s);
   if (s.expira_em - Date.now() < 60000) await renovar(s);
   for (let i = 0; i < 2; i++) {
+    verificarSessao(s);
+    const token = s.access_token;
     let resultado;
     try {
-      resultado = await post(caminho, corpo, s.access_token, tipo, s.signal);
+      resultado = await requisicao(caminho, corpo, token, tipo, s.signal, metodo);
     } catch (e) {
       verificarSessao(s);
-      if (e.status === 403 && s === sessao) interromper(DESATIVADO);
+      if (e.status === 403 && s === sessao && !gasto) interromper(DESATIVADO);
       if (e.status !== 401 || i) throw e;
-      await renovar(s);
+      if (s.access_token === token) await renovar(s);
       continue;
     }
     verificarSessao(s);
     return resultado;
   }
+}
+
+// Cada passagem pela fila fica vinculada à sessão que a iniciou.
+export function painelGastos() {
+  const s = sessao;
+  if (!s.access_token || !s.funcionario_id) return null;
+  return {
+    funcionario: s.funcionario_id,
+    chamar: (caminho, corpo, tipo, metodo) => autenticado(s, caminho, corpo, tipo, metodo, true),
+  };
 }
 
 export async function conectar(valor, dados, modelos, signal) {
@@ -122,7 +145,7 @@ export async function conectar(valor, dados, modelos, signal) {
   let login, cadastro;
   try {
     const email = await emailTecnico(password);
-    login = { ...tokens(await post("/auth/v1/token?grant_type=password", { email, password }, null, null, signal)),
+    login = { ...tokens(await requisicao("/auth/v1/token?grant_type=password", { email, password }, null, null, signal)),
       login: true, signal };
     [cadastro] = await autenticado(login, "/rest/v1/rpc/meu_cadastro", {});
     signal?.throwIfAborted();

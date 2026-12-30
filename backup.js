@@ -1,6 +1,41 @@
-// O arquivo leva apenas os dados locais da planilha, sem a sessão ou a fila do painel.
-export function gerarBackup({ registros, config }, modelos) {
-  return JSON.stringify({ app: "ponto-comau", versao: 1, exportadoEm: new Date().toISOString(), registros, config, modelos }, null, 2);
+// Sem sessão, exclusões pendentes ou arquivos das notas.
+export function gerarBackup({ registros, config }, modelos, lista = []) {
+  const gastos = lista.filter(g => !g.excluido).map(g => {
+    const { id, rev, desc, value, date, note, conta, situacao, motivo, pago_em, trava } = g;
+    // Guardar só as referências necessárias para excluir notas já enviadas.
+    const notasRemotas = g.notasRemotas ?? g.files.filter(f => g.enviados?.includes(f.id))
+      .map(({ id, type }) => ({ id, type }));
+    return { id, rev, desc, value, date, note, conta, situacao, motivo, pago_em, trava,
+      confirmado: g.enviado === rev, semAnexos: !!(g.files.length || g.semAnexos), notasRemotas };
+  });
+  return JSON.stringify({ app: "ponto-comau", versao: 1, exportadoEm: new Date().toISOString(), registros, config, modelos, gastos }, null, 2);
+}
+
+function validarGasto(g) {
+  objeto(g, "gasto");
+  const { id, rev, desc, value, date, note } = g;
+  exigir(/^[a-z0-9]{6,24}$/.test(texto(id)) && /^[a-z0-9]{1,24}$/.test(texto(rev)), "identificador do gasto");
+  exigir(texto(desc, 80).trim() && Number.isFinite(value) && value > 0, "gasto");
+  exigir(/^\d{4}-\d\d-\d\d$/.test(texto(date)) && Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().slice(0, 10) === date, "data do gasto");
+  const novo = { id, rev, desc, value, date, note: texto(note ?? "", 200), files: [], semAnexos: !!g.semAnexos };
+  for (const k of ["conta", "situacao", "motivo", "pago_em", "trava"])
+    if (g[k] != null) novo[k] = texto(g[k], 4096);
+  if (novo.conta && g.confirmado === true) novo.enviado = rev;
+  if (novo.conta && g.notasRemotas) {
+    exigir(Array.isArray(g.notasRemotas) && g.notasRemotas.length <= 10, "notas");
+    novo.notasRemotas = g.notasRemotas.map(f => {
+      exigir(/^[a-z0-9]{6,24}$/.test(texto(f?.id)) &&
+        /^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(texto(f.type)), "referência da nota");
+      return { id: f.id, type: f.type };
+    });
+  }
+  return novo;
+}
+
+export function mesclarGastos(atuais, restaurados) {
+  const ids = new Set(atuais.map(g => g.id));
+  return [...atuais, ...restaurados.filter(g => !ids.has(g.id))];
 }
 
 // Limites para o JSON local, antes de decodificar os modelos.
@@ -98,7 +133,11 @@ export function validarBackup(b, validarTurno, validarPeriodos) {
     if (m.listas != null) novo.listas = listas(m.listas, true);
     return [id, novo];
   }));
-  return { pontos, config, modelos, data: b.exportadoEm ?? null };
+  const gastos = b.gastos === undefined ? [] : b.gastos;
+  exigir(Array.isArray(gastos) && gastos.length <= 50000, "quantidade de gastos");
+  const validados = gastos.map(validarGasto);
+  exigir(new Set(validados.map(g => g.id)).size === gastos.length, "gastos repetidos");
+  return { pontos, config, modelos, gastos: validados, data: b.exportadoEm ?? null };
 }
 
 // localStorage só é atômico por chave. Gravar os registros por último e
