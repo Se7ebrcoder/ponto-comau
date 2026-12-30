@@ -1,6 +1,6 @@
 import { MAX_BACKUP, ErroBackup, gerarBackup, validarBackup, gravarRestauracao } from "./backup.js";
 import { conectar, desconectar, estadoPainel, aoMudarPainel, registrarMudancas, enviarFila } from "./sincronizacao.js";
-import { ErroPlanilha, minutosDe, batidasNGC } from "./xlsm.js";
+import { ErroPlanilha, minutosDe, batidasNGC, pausaMinutos } from "./xlsm.js";
 import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./adaptador.js";
 import { ErroGeracao } from "./geracao.js";
 import {
@@ -26,7 +26,8 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ---------- Datas ----------
 const chaveData = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const horaAgora = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const horaAgora = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const dataExtensa = (d) => cap(d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }));
 const curta = (chave) => `${chave.slice(8, 10)}/${chave.slice(5, 7)}`;
 
 // Máscara do campo de hora digitado: "1515" vira "15:15".
@@ -167,16 +168,18 @@ function campoLista(ls, id, atual, rotulo) {
 }
 
 // alterou: false quando o que mudou não precisa de um novo backup (ex.: a data do próprio backup).
-function salvar({ alterou = true } = {}) {
+function salvar({ alterou = true, registros = dados.registros } = {}) {
+  const proximo = { registros, config: { ...dados.config } };
+  if (alterou) proximo.config.alteradoEm = new Date().toISOString();
   try {
-    if (alterou) dados.config.alteradoEm = new Date().toISOString();
-    localStorage.setItem(CHAVE, JSON.stringify(dados));
-    registrarMudancas(dados, modelos);
-    return true;
+    localStorage.setItem(CHAVE, JSON.stringify(proximo));
   } catch {
     mostrarErro("Não foi possível salvar", "O armazenamento do aparelho está cheio ou bloqueado. Libere espaço e tente novamente.");
     return false;
   }
+  dados = proximo;
+  registrarMudancas(dados, modelos);
+  return true;
 }
 
 async function pedirPersistencia() {
@@ -199,7 +202,7 @@ const temaEfetivo = () => { const t = temaEscolhido(); return t === "auto" ? (mi
 function aplicarTema() {
   const t = temaEfetivo();
   document.documentElement.dataset.theme = t;
-  $('meta[name="theme-color"]').content = t === "light" ? "#f6f4f4" : "#0a0a0b";
+  $('meta[name="theme-color"]').content = t === "light" ? "#f5f7fa" : "#0a0c11";
 }
 function escolherTema(t) {
   try { localStorage.setItem(CHAVE_TEMA, t); } catch { /* vale só nesta sessão */ }
@@ -210,10 +213,9 @@ midiaEscura.addEventListener("change", () => { if (temaEscolhido() === "auto") a
 
 // ---------- Estado da interface ----------
 const hoje = new Date();
-const ui = { aba: "registrar", ano: hoje.getFullYear(), mes: hoje.getMonth() + 1, cliente: clienteInicial() };
+const ui = { aba: "inicio", ano: hoje.getFullYear(), mes: hoje.getMonth() + 1, cliente: clienteInicial() };
 
-// Formulário da tela Registrar: sempre começa um ponto novo. `original` é a data do
-// registro em edição, aberto pela lista de Registros (ou null se novo).
+// `original` é a data do registro em edição (ou null se novo).
 let form;
 const listasPadrao = () => Object.fromEntries(listasDe().map((ls) => [ls.col, padraoLista(ls)]));
 const formNovo = (data = chaveData(new Date())) => ({
@@ -228,14 +230,14 @@ const formDe = (r) => ({
   listas: Object.fromEntries(listasDe().map((ls) => [ls.col, valorLista(r, ls) ?? padraoLista(ls)])),
   obs: r.obs || "", original: r.data, alterado: false,
 });
-function navegar(aba, { manterForm = false } = {}) {
+function navegar(aba, { manterForm = false, outrosClientes = true } = {}) {
   ui.aba = aba;
   document.querySelectorAll(".abas button").forEach((b) =>
     b.dataset.aba === aba ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   if (aba === "registrar" && !manterForm) {
     // Já estava com o ponto de hoje aberto (ex.: voltou para o app): recarrega sem repetir o aviso.
     const jaAberto = form?.doCalendario && form.original === chaveData(new Date());
-    abrirHoje({ avisarAbertura: !jaAberto, outrosClientes: true });
+    abrirHoje({ avisarAbertura: !jaAberto, outrosClientes });
   } else render();
   $("#conteudo").scrollTop = 0;
 }
@@ -257,17 +259,21 @@ function abrirHoje({ avisarAbertura = false, outrosClientes = false } = {}) {
 }
 
 function render() {
+  clearTimeout(timerRelogio);
   const telas = {
-    registrar: ["Registrar", cap(new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })), telaRegistrar,
+    inicio: ["Início", "", telaInicio, ""],
+    registrar: ["Registrar", dataExtensa(new Date()), telaRegistrar,
       '<button class="link mudo" data-acao="limpar">Limpar</button><button class="primario" data-acao="salvar">Salvar</button>'],
     registros: ["Registros", "Horas do mês", telaRegistros, `<button class="primario" data-acao="gerar">${ROTULO_GERAR}</button>`],
     ajustes: ["Ajustes", "Preferências do app", telaAjustes, ""],
   };
   const [titulo, sub, tela, acoes] = telas[ui.aba];
+  $(".app").dataset.tela = ui.aba;
   $("#cab-titulo").textContent = titulo;
   $("#cab-sub").textContent = sub;
   $("#conteudo").innerHTML = seletorCliente() + tela();
   $("#acoes").innerHTML = acoes;
+  if (ui.aba === "inicio") atualizarRelogio();
   if (ui.aba === "registrar") atualizarCalculo();
   if (ui.aba === "registros") $('[data-acao="gerar"]').disabled = !registrosDoMes(dados.registros, ui.cliente, ui.ano, ui.mes).length;
   atualizarFaixaBackup();
@@ -276,8 +282,8 @@ function render() {
 // Só aparece com mais de um modelo: pontos, totais, planilha e comprovante seguem o cliente escolhido.
 function seletorCliente() {
   if (!variosClientes()) return "";
-  const opcao = (c) => `<button data-acao="cliente" data-valor="${c}" aria-pressed="${ui.cliente === c}">${esc(nomeCliente(c))}</button>`;
-  return `<div class="linha">
+  const opcao = (c) => `<button data-acao="cliente" data-valor="${esc(c)}" aria-pressed="${ui.cliente === c}">${esc(nomeCliente(c))}</button>`;
+  return `<div class="linha clientes">
       <span class="lbl-forte">Cliente</span>
       <div class="seg" role="group" aria-label="Cliente">${clientesComModelo().map(opcao).join("")}</div>
     </div>`;
@@ -287,7 +293,111 @@ function trocarCliente(cliente) {
   ui.cliente = cliente;
   dados.config.cliente = cliente;
   salvar();
-  abrirHoje();
+  if (ui.aba === "registrar") abrirHoje();
+  else render();
+}
+
+// ---------- Tela: Início ----------
+let timerRelogio;
+
+function pontoDeHoje(agora) {
+  const data = chaveData(agora);
+  const salvo = dados.registros[chaveRegistro(data, ui.cliente)];
+  return salvo ? formDe(salvo) : formNovo(data);
+}
+
+function proximaBatida(f) {
+  if (f.periodos) return f.periodos.flat().findIndex((h) => !h);
+  return !f.inicio ? 0 : !f.fim ? 1 : -1;
+}
+
+function entradaAberta(f) {
+  if (!f.periodos) return f.fim ? "" : f.inicio;
+  const ultimo = paresDoPonto(f.periodos).at(-1);
+  return ultimo && !ultimo.ate ? ultimo.de : "";
+}
+
+// A batida rápida sempre pertence a hoje. Um turno ainda aberto de ontem
+// pode ser concluído no formulário da data original, inclusive após a meia-noite.
+function atalhoTurnoAnterior(agora) {
+  const ontem = new Date(agora);
+  ontem.setDate(ontem.getDate() - 1);
+  const data = chaveData(ontem);
+  const ponto = dados.registros[chaveRegistro(data, ui.cliente)];
+  if (!ponto || !entradaAberta(ponto)) return "";
+  return `<button class="link encostado" data-acao="editar" data-data="${data}">Concluir ponto de ontem</button>`;
+}
+
+function telaInicio() {
+  const agora = new Date();
+  const f = pontoDeHoje(agora);
+  const proxima = proximaBatida(f);
+  const rotulos = f.periodos ? ["entrada", "saída"] : ["início", "fim"];
+  const pausa = f.periodos ? 0 : pausaMinutos(f);
+  const entrada = entradaAberta(f);
+  const situacao = !f.original ? "Nenhum ponto hoje" : entrada ? "" : `Hoje: ${fmtHM(minutosTrabalhados(f))} h registradas`;
+  const campo = (nome, hora) => `<div class="hora-hoje"><dt>${nome}</dt><dd>${esc(hora || "--:--")}</dd></div>`;
+  const campos = f.periodos ? f.periodos.map(([de, ate], i) => `
+      <div class="par-hoje"><dt>${esc(rotuloPar(i))}</dt><dd>${esc(de || "--:--")}</dd><dd>${esc(ate || "--:--")}</dd></div>`).join("")
+    : campo("Início", f.inicio) + campo("Fim", f.fim);
+  return `<section class="inicio" aria-label="Início" data-data="${f.data}">
+    <div class="mostrador" aria-hidden="true">
+      <div class="disco">
+        <svg viewBox="0 0 100 100"></svg>
+        <img src="icons/logo.jpg" alt="">
+      </div>
+    </div>
+    <div class="relogio" aria-live="off">
+      <time id="hora-atual"></time>
+      <span>${dataExtensa(agora)}</span>
+    </div>
+    <div class="ponto-hoje">
+      <div class="situacao num ${entrada ? "andamento" : f.original ? "concluido" : ""}" data-entrada="${esc(entrada)}">${situacao}</div>
+      <dl class="horas-hoje num">${campos}</dl>
+      <div class="pausa-hoje">
+        <span>${pausa ? `Pausa de ${pausa} min` : "Sem pausa"}</span>
+        ${f.original ? '<button class="link" data-acao="limpar-hoje">Limpar</button>' : atalhoTurnoAnterior(agora)}
+      </div>
+      ${proxima < 0 ? '<div class="salvo">Ponto salvo</div>' :
+        `<button class="primario" data-acao="marcar">Marcar ${rotulos[proxima % 2]} agora</button>`}
+      <button class="link detalhes" data-acao="detalhes">Preencher com detalhes</button>
+    </div>
+  </section>`;
+}
+
+function atualizarRelogio() {
+  clearTimeout(timerRelogio);
+  if (ui.aba !== "inicio" || document.hidden) return;
+  const agora = new Date();
+  if ($(".inicio").dataset.data !== chaveData(agora)) return render();
+  const minuto = agora.getMinutes();
+  const hora = Math.floor((agora.getHours() % 12) * 5 + minuto / 12);
+  $(".disco svg").innerHTML = Array.from({ length: 60 }, (_, i) => {
+    const classe = i === hora ? "ponteiro" : i <= minuto ? "passou" : "";
+    return `<line class="${classe}" x1="50" x2="50" y1="1.2" y2="${i % 5 ? 4 : 5.5}" transform="rotate(${i * 6} 50 50)"/>`;
+  }).join("");
+  $("#hora-atual").textContent = horaAgora(agora);
+  const situacao = $(".situacao");
+  const entrada = situacao.dataset.entrada;
+  if (entrada) {
+    const minutos = minutosDe(horaAgora(agora)) - minutosDe(entrada);
+    situacao.textContent = minutos < 0 ? `Início às ${entrada}` : `Em andamento há ${fmtHM(minutos)}`;
+  }
+  timerRelogio = setTimeout(atualizarRelogio, 60000 - Date.now() % 60000);
+}
+
+function marcarAgora() {
+  const agora = new Date();
+  const f = pontoDeHoje(agora);
+  const campo = proximaBatida(f);
+  if (f.data !== $(".inicio").dataset.data || campo < 0) return render();
+  const hora = horaAgora(agora);
+  if (f.periodos) {
+    f.periodos[Math.floor(campo / 2)][campo % 2] = hora;
+    Object.assign(f, resumoPeriodos(f.periodos), { jantar: false });
+  } else if (campo === 0) f.inicio = hora;
+  else f.fim = hora;
+  if (gravarRegistro(f)) render();
 }
 
 // ---------- Tela: Registrar ----------
@@ -523,43 +633,40 @@ function temHorarioDigitado(f) {
   return [f.inicio, f.fim, f.almocoSaida, f.almocoVolta, ...(f.periodos || []).flat()].some(Boolean);
 }
 
-function persistirPontos(registros) {
-  const proximo = { registros, config: { ...dados.config, alteradoEm: new Date().toISOString() } };
-  try {
-    localStorage.setItem(CHAVE, JSON.stringify(proximo));
-  } catch {
-    mostrarErro("Ponto não alterado", "Confira o espaço livre e a permissão de armazenamento. Os dados anteriores foram mantidos.");
-    return false;
-  }
-  dados = proximo;
-  registrarMudancas(dados, modelos);
-  return true;
+function gravarRegistro(f) {
+  const erro = validar(f);
+  if (erro) return mostrarErro("Não foi possível salvar", erro);
+  const registros = { ...dados.registros };
+  if (f.original && f.original !== f.data) delete registros[chaveRegistro(f.original, ui.cliente)];
+  const { data, inicio, fim, jantar, almocoSaida, almocoVolta, obs, listas } = f;
+  const extra = modoPares() ? { periodos: f.periodos } : {};
+  const registro = { data, cliente: ui.cliente, inicio, fim, jantar, almocoSaida, almocoVolta, obs, listas, ...extra };
+  registros[chaveRegistro(data, ui.cliente)] = registro;
+  if (!salvar({ registros })) return;
+  pedirPersistencia();
+  return registro;
 }
 
 function salvarRegistro() {
   lerFormulario();
-  const erro = validar(form);
-  if (erro) return mostrarErro("Não foi possível salvar", erro);
-  const registros = { ...dados.registros };
-  if (form.original && form.original !== form.data) delete registros[chaveRegistro(form.original, ui.cliente)];
-  const { data, inicio, fim, jantar, almocoSaida, almocoVolta, obs, listas } = form;
-  const extra = modoPares() ? { periodos: form.periodos } : {};
-  const registro = { data, cliente: ui.cliente, inicio, fim, jantar, almocoSaida, almocoVolta, obs, listas, ...extra };
-  registros[chaveRegistro(data, ui.cliente)] = registro;
-  if (!persistirPontos(registros)) return;
+  const registro = gravarRegistro(form);
+  if (!registro) return;
+  const { data, inicio, fim } = registro;
   const editando = form.original && !form.doCalendario;
   avisar(fim ? `${curta(data)} salvo · ${fmtHM(minutosTrabalhados(registro))} h` : `Início salvo às ${inicio}`);
-  pedirPersistencia();
   // O ponto salvo fica em Registros; a tela volta para hoje (preenchida se hoje já tem ponto).
   if (editando) { form = formNovo(); navegar("registros"); } else abrirHoje();
 }
 
 function excluirRegistro() {
-  if (!form.original || !confirm(`Excluir o dia ${curta(form.original)}?`)) return;
+  const data = ui.aba === "inicio" ? $(".inicio").dataset.data : form.original;
+  if (ui.aba === "inicio" && data !== chaveData(new Date())) return render();
+  const cliente = variosClientes() ? ` de ${nomeCliente(ui.cliente)}` : "";
+  if (!data || !confirm(`Excluir o ponto${cliente} de ${curta(data)}?`)) return;
   const registros = { ...dados.registros };
-  delete registros[chaveRegistro(form.original, ui.cliente)];
-  if (!persistirPontos(registros)) return;
-  avisar(`${curta(form.original)} excluído`);
+  delete registros[chaveRegistro(data, ui.cliente)];
+  if (!salvar({ registros })) return;
+  avisar(`${curta(data)} excluído`);
   form = formNovo();
   render();
 }
@@ -1492,6 +1599,9 @@ document.addEventListener("click", (e) => {
   if (!alvo) return;
   if (alvo.dataset.aba) return navegar(alvo.dataset.aba);
   const acoes = {
+    marcar: marcarAgora,
+    "limpar-hoje": excluirRegistro,
+    detalhes: () => navegar("registrar", { outrosClientes: false }),
     agora: () => { $(`#f-${alvo.dataset.campo}`).value = horaAgora(); form.alterado = true; atualizarCalculo(); },
     "agora-periodo": () => {
       const vazio = [...document.querySelectorAll(".periodos .hora")].find((el) => !el.value);
@@ -1578,6 +1688,7 @@ $("#dialogo").addEventListener("pointerdown", (e) => { toqueNoFundo = e.target.i
 $("#dialogo").addEventListener("click", (e) => { if (e.target.id === "dialogo" && toqueNoFundo) fecharDialogo(); toqueNoFundo = false; });
 // Ao voltar para o app (ex.: no dia seguinte), recarrega o formulário se nada foi digitado.
 document.addEventListener("visibilitychange", () => {
+  if (ui.aba === "inicio") atualizarRelogio();
   if (document.hidden) return;
   if (ui.aba === "registrar" && !form.alterado) navegar("registrar");
   atualizarFaixaBackup();
@@ -1610,7 +1721,7 @@ function mostrarFaixaVersao() {
 }
 
 function atualizarAgora() {
-  if (form.alterado && !confirm("Há um ponto sendo digitado que ainda não foi salvo. Se atualizar agora, ele será descartado.\n\nToque em Cancelar para salvar antes, ou em OK para atualizar.")) return;
+  if (ui.aba === "registrar" && form.alterado && !confirm("Há um ponto sendo digitado que ainda não foi salvo. Se atualizar agora, ele será descartado.\n\nToque em Cancelar para salvar antes, ou em OK para atualizar.")) return;
   try { localStorage.setItem(CHAVE_ATUALIZANDO, String(Date.now())); } catch { /* segue sem o aviso de confirmação */ }
   location.reload();
 }
@@ -1669,9 +1780,9 @@ if (!/github\.io$/.test(location.hostname)) {
   document.body.appendChild(etiqueta);
 }
 aplicarTema();
-navegar("registrar");
+navegar(ui.aba);
 aoMudarPainel(atualizarPainel);
 registrarMudancas(dados, modelos);
 window.addEventListener("online", enviarFila);
 // Modelos antigos são analisados uma vez (alguns instantes) e a tela passa a seguir a planilha de cada cliente.
-prepararModelos().then((mudou) => { if (mudou && !form.alterado) navegar(ui.aba); pedirPlanilhaSeFaltar(); });
+prepararModelos().then((mudou) => { if (mudou && (ui.aba !== "registrar" || !form.alterado)) navegar(ui.aba); pedirPlanilhaSeFaltar(); });

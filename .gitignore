@@ -1,4 +1,5 @@
 node_modules/
+prototipo/
 tests/
 package.json
 package-lock.json

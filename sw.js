@@ -1,12 +1,12 @@
 // Guarda os arquivos do app no aparelho para funcionar sem internet.
 // Ao publicar uma nova versão, aumente VERSAO para os aparelhos baixarem os arquivos novos.
-const VERSAO = "ponto-v42";
+const VERSAO = "ponto-v43";
 const PREFIXO = "automisa:" + self.registration.scope + ":";
 const CACHE = PREFIXO + VERSAO;
 const ARQUIVOS = [
   "./", "index.html", "styles.css", "app.js", "backup.js", "./sincronizacao.js", "xlsm.js", "adaptador.js", "formulas.js", "geracao.js", "./exportacao.js", "comprovante.js", "manifest.webmanifest",
   "vendor/jszip.min.js", "fonts/manrope-latin-wght-normal.woff2",
-  "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
+  "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/logo.jpg",
 ];
 
 self.addEventListener("install", (e) => {

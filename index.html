@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Ponto Automisa</title>
   <meta name="description" content="Registro de horas e geração da planilha de horas, direto no aparelho.">
-  <meta name="theme-color" content="#0a0a0b">
+  <meta name="theme-color" content="#0a0c11">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -21,7 +21,7 @@
       var t = localStorage.getItem("ponto-comau.tema") || "auto";
       if (t === "auto") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
       document.documentElement.dataset.theme = t;
-      document.querySelector('meta[name="theme-color"]').content = t === "light" ? "#f6f4f4" : "#0a0a0b";
+      document.querySelector('meta[name="theme-color"]').content = t === "light" ? "#f5f7fa" : "#0a0c11";
     } catch (e) { /* segue o tema do sistema pelo CSS */ }
   </script>
 </head>
@@ -46,6 +46,9 @@
     <div class="acoes" id="acoes"></div>
 
     <nav class="abas" aria-label="Navegação">
+      <button data-aba="inicio">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-6v-6h-4v6H4z"/></svg><span>Início</span>
+      </button>
       <button data-aba="registrar">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Registrar</span>
       </button>
