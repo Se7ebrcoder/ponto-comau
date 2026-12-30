@@ -1,40 +1,37 @@
-import { MAX_BACKUP, ErroBackup, gerarBackup, validarBackup, gravarRestauracao, mesclarGastos } from "./dados/backup.js";
-import { CHAVE_GASTOS, lerGastos, gastosVisiveis, travado } from "./dados/gastos.js";
-import { sincronizarGastos, pendenciasGastos } from "./nuvem/gastos.js";
-import { telaGastos, acoesGastos, formularioGasto, exportarGastos } from "./telas/gastos.js";
-import { conectar, desconectar, estadoPainel, aoMudarPainel, registrarMudancas, enviarFila } from "./nuvem/sincronizacao.js";
-import { MIME_XLSM, MIME_XLSX, deBase64 } from "./nucleo/arquivos.js";
-import { MESES, SEMANA, pad, semAcento, dataDe, dataBR, horaOk } from "./nucleo/datas.js";
 import {
-  minutosDe, batidasNGC, pausaMinutos, periodosVazios, soValidos, minutosTrabalhados, fmtHM, viraDia, periodosDoPonto,
+  carregar, carregarModelos, gravarModelo, NOMES_ANTIGOS, nPares as nParesDoModelo,
+  modoPares as modoParesDoModelo, temColunaPausa as temColunaPausaDoModelo, guardarDados, CHAVE_TEMA,
+  chaveRegistro, CHAVE_BOAS_VINDAS, apagarModelo, migrarListas, normalizarRegistros, PADRAO, chaveModelo,
+  CHAVE, CHAVE_ATUALIZANDO,
+} from "./dados/armazenamento.js";
+import { gerarBackup, MAX_BACKUP, ErroBackup, validarBackup, mesclarGastos, gravarRestauracao } from "./dados/backup.js";
+import { gastosVisiveis, travado, lerGastos, CHAVE_GASTOS } from "./dados/gastos.js";
+import { MIME_XLSM, MIME_XLSX, paraBase64, deBase64 } from "./nucleo/arquivos.js";
+import {
+  chaveData, dataExtensa, horaAgora, curta, dataDe, MESES, SEMANA, pad, semAcento, dataBR, horaOk,
+} from "./nucleo/datas.js";
+import {
+  periodosVazios, periodosDoPonto, paresDoPonto, pausaMinutos, fmtHM, minutosTrabalhados, minutosDe,
+  resumoPeriodos, temHorarioDigitado, viraDia, validarPeriodos as validarPares, validarTurno, pontoSobreposto,
+  textoPeriodos,
 } from "./nucleo/horas.js";
 import { registrosDoMes, registrosDoPeriodo } from "./nucleo/registros.js";
-import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./planilha/adaptador.js";
-import { ErroGeracao } from "./planilha/geracao.js";
+import { sincronizarGastos, pendenciasGastos } from "./nuvem/gastos.js";
+import { registrarMudancas, estadoPainel, conectar, desconectar, enviarFila, aoMudarPainel } from "./nuvem/sincronizacao.js";
+import { conferirTamanho, lerPlanilha, analisar, VERSAO_ADAPTADOR, ErroAdaptador } from "./planilha/adaptador.js";
 import { exportarMes, exportarPeriodo, criarComprovante } from "./planilha/exportacao.js";
+import { ErroGeracao } from "./planilha/geracao.js";
 import {
-  aplicarAjustes, valorLista, confLista, rotuloPar as rotuloDoPar, listasDe as listasDoModelo,
-  opcoesLista as opcoesDoModelo, rotuloOpcao as rotuloDaOpcao, padraoLista as padraoDoModelo,
+  rotuloPar as rotuloDoPar, listasDe as listasDoModelo, opcoesLista as opcoesDoModelo,
+  rotuloOpcao as rotuloDaOpcao, padraoLista as padraoDoModelo, valorLista, aplicarAjustes, confLista,
 } from "./planilha/listas.js";
+import { telaGastos, acoesGastos, formularioGasto, exportarGastos } from "./telas/gastos.js";
 
-const CHAVE = "ponto-comau.v1";
-const CHAVE_MODELO = "ponto-comau.modelo";
-// Um modelo de planilha por cliente. A COMAU fica na chave antiga; os outros em "ponto-comau.modelo-<id>"
-// (GME e NGC já eram assim). Clientes novos ganham um id próprio ao importar a planilha.
-const chaveModelo = (id) => (id === "comau" ? CHAVE_MODELO : `${CHAVE_MODELO}-${id}`);
-const NOMES_ANTIGOS = { comau: "COMAU", gme: "GME", ngc: "NGC" };
-const CHAVE_TEMA = "ponto-comau.tema";
 const ROTULO_GERAR = "Gerar planilha de horas";
 
 const $ = (sel, raiz = document) => raiz.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-
-// ---------- Datas ----------
-const chaveData = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const horaAgora = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-const dataExtensa = (d) => cap(d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }));
-const curta = (chave) => `${chave.slice(8, 10)}/${chave.slice(5, 7)}`;
 
 // Máscara do campo de hora digitado: "1515" vira "15:15".
 function mascaraHora(el) {
@@ -49,22 +46,6 @@ function completarHora(el) {
   el.value = `${n.slice(0, 2)}:${n.slice(2, 4)}`;
 }
 
-// ---------- Cálculos ----------
-// Pares entrada/saída em texto ("08:00–11:00"), mais a batida sem par, se houver.
-function paresDoPonto(periodos) {
-  const b = batidasNGC(soValidos(periodos)), pares = [];
-  for (let k = 0; k < b.length; k += 2) pares.push({ de: b[k].h, ate: b[k + 1]?.h || "" });
-  return pares;
-}
-// Início e fim de um ponto com vários pares (lista e sobreposição): da primeira batida à última saída.
-// Sem nenhum par, a única batida. Esse ponto nunca fica "sem fim".
-function resumoPeriodos(periodos) {
-  const pares = paresDoPonto(periodos), completos = pares.filter((p) => p.ate);
-  const inicio = pares[0]?.de || "";
-  return { inicio, fim: completos.at(-1)?.ate || inicio };
-}
-const textoPeriodos = (r) => paresDoPonto(r.periodos || []).map(({ de, ate }) => `${de}–${ate || "--:--"}`).join(" · ");
-
 // ---------- Backup ----------
 const ARQUIVO_BACKUP = "backup-pontos.json";
 const PASTA_BACKUP = "Backup Pontos";
@@ -74,62 +55,13 @@ const ADIAMENTO_BACKUP = 6 * 60 * 60 * 1000; // "Depois": o lembrete volta em 6 
 const ehAndroid = /Android/i.test(navigator.userAgent);
 const temPastaNoAparelho = ehAndroid && !!window.showDirectoryPicker;
 
-// ---------- Armazenamento local ----------
-const PADRAO = { registros: {}, config: { jantarPadrao: true, ultimoBackup: null, lembreteBackup: null, alteradoEm: null, pastaBackup: null, pastaFalhou: false } };
 let dados = carregar();
 // { [cliente]: { nome, arquivo, importadoEm, funcionario, base64, perfil, listas, zerarVazios } }
 let modelos = carregarModelos();
 
-// Cada cliente tem seus pontos: o mesmo dia pode ter um ponto de cada cliente.
-function chaveRegistro(data, cliente) { return cliente && cliente !== "comau" ? `${data}#${cliente}` : data; }
-
-// Pontos antigos não têm cliente: períodos indicam NGC; almoço ou commessa, GME; os demais são da COMAU.
-function normalizarRegistros(registros) {
-  const saida = {};
-  for (const { taxa, ...r } of Object.values(registros)) {
-    const cliente = r.cliente || (r.periodos ? "ngc" : r.almocoSaida || r.commessa ? "gme" : "comau");
-    // NGC: pontos salvos antes sem o Até deixam de ficar "sem fim".
-    saida[chaveRegistro(r.data, cliente)] = { ...r, cliente, ...(r.periodos ? resumoPeriodos(r.periodos) : {}) };
-  }
-  return saida;
-}
-
-// O valor hora foi removido do app (gerava conflito entre os funcionários): nenhum preço fica guardado.
-function semPreco(config) {
-  const { taxaPadrao, taxaPadraoGME, taxaPadraoNGC, ...resto } = config;
-  return resto;
-}
-
-function carregar() {
-  try {
-    const salvo = JSON.parse(localStorage.getItem(CHAVE));
-    if (salvo && salvo.registros) return { registros: normalizarRegistros(salvo.registros), config: semPreco({ ...PADRAO.config, ...salvo.config }) };
-  } catch { /* sem dados ou armazenamento bloqueado */ }
-  return structuredClone(PADRAO);
-}
-
-function carregarModelos() {
-  const m = {};
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k !== CHAVE_MODELO && !k.startsWith(`${CHAVE_MODELO}-`)) continue;
-      const id = k === CHAVE_MODELO ? "comau" : k.slice(CHAVE_MODELO.length + 1);
-      try { const v = JSON.parse(localStorage.getItem(k)); if (v?.base64) m[id] = v; } catch { /* modelo corrompido: ignora */ }
-    }
-  } catch { /* armazenamento bloqueado */ }
-  // Antes havia um modelo só, guardado sempre na mesma chave, que podia ser o da GME.
-  if (m.comau && !m.comau.perfil && /gme/i.test(m.comau.arquivo || "")) {
-    m.gme = m.gme || m.comau;
-    delete m.comau;
-    try { localStorage.setItem(chaveModelo("gme"), JSON.stringify(m.gme)); localStorage.removeItem(CHAVE_MODELO); } catch { /* tenta de novo na próxima abertura */ }
-  }
-  return m;
-}
-
 /** Guarda o modelo de um cliente (lança erro se o armazenamento estiver cheio). */
 function guardarModelo(id, m) {
-  localStorage.setItem(chaveModelo(id), JSON.stringify(m));
+  gravarModelo(id, m);
   modelos[id] = m;
   registrarMudancas(dados, modelos);
 }
@@ -147,12 +79,9 @@ function clienteInicial() {
   return clientesComModelo()[0] || "comau";
 }
 
-// ---------- Layout do ponto: vem do perfil da planilha do cliente (adaptador) ----------
-const perfilDe = (id = ui.cliente) => modelos[id]?.perfil || null;
-// Sem perfil (modelo antigo ainda sendo analisado): GME e NGC têm três pares; os demais, início e fim.
-const nPares = (id = ui.cliente) => perfilDe(id)?.pares?.length || (id === "gme" || id === "ngc" ? 3 : 1);
-const modoPares = (id = ui.cliente) => nPares(id) > 1;
-const temColunaPausa = (id = ui.cliente) => (perfilDe(id) ? !!perfilDe(id).pausa : !modoPares(id));
+const nPares = (id = ui.cliente) => nParesDoModelo(modelos, id);
+const modoPares = (id = ui.cliente) => modoParesDoModelo(modelos, id);
+const temColunaPausa = (id = ui.cliente) => temColunaPausaDoModelo(modelos, id);
 const rotuloPar = (i) => rotuloDoPar(i, modelos[ui.cliente]);
 const listasDe = () => listasDoModelo(modelos[ui.cliente]);
 const opcoesLista = (ls) => opcoesDoModelo(ls, modelos[ui.cliente]);
@@ -178,7 +107,7 @@ function salvar({ alterou = true, registros = dados.registros } = {}) {
   const proximo = { registros, config: { ...dados.config } };
   if (alterou) proximo.config.alteradoEm = new Date().toISOString();
   try {
-    localStorage.setItem(CHAVE, JSON.stringify(proximo));
+    guardarDados(proximo);
   } catch {
     mostrarErro("Não foi possível salvar", "O armazenamento do aparelho está cheio ou bloqueado. Libere espaço e tente novamente.");
     return false;
@@ -190,13 +119,6 @@ function salvar({ alterou = true, registros = dados.registros } = {}) {
 
 async function pedirPersistencia() {
   try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch { /* opcional */ }
-}
-
-function paraBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let texto = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) texto += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  return btoa(texto);
 }
 
 // ---------- Tema: automático (segue o aparelho), claro ou escuro ----------
@@ -269,7 +191,7 @@ function render() {
   clearTimeout(timerRelogio);
   const telas = {
     inicio: ["Início", "", telaInicio, ""],
-    registrar: ["Registrar", dataExtensa(new Date()), telaRegistrar,
+    registrar: ["Registrar", cap(dataExtensa(new Date())), telaRegistrar,
       '<button class="link mudo" data-acao="limpar">Limpar</button><button class="primario" data-acao="salvar">Salvar</button>'],
     registros: ["Registros", "Horas do mês", telaRegistros, `<button class="primario" data-acao="gerar">${ROTULO_GERAR}</button>`],
     ajustes: ["Ajustes", "Preferências do app", telaAjustes, ""],
@@ -364,7 +286,7 @@ function telaInicio() {
     </div>
     <div class="relogio" aria-live="off">
       <time id="hora-atual"></time>
-      <span>${dataExtensa(agora)}</span>
+      <span>${cap(dataExtensa(agora))}</span>
     </div>
     <div class="ponto-hoje">
       <div class="situacao num ${entrada ? "andamento" : f.original ? "concluido" : ""}" data-entrada="${esc(entrada)}">${situacao}</div>
@@ -495,7 +417,6 @@ const avisoSemPlanilha = () => (clientesComModelo().length ? "" : `<div class="c
     </div>`);
 
 // Ao abrir o app sem planilha, pede para importar (uma vez por abertura; "Agora não" deixa só o aviso da tela).
-const CHAVE_BOAS_VINDAS = "ponto-comau.boas-vindas";
 function pedirPlanilhaSeFaltar({ sempre = false } = {}) {
   if (clientesComModelo().length || $("#dialogo").open) return;
   try {
@@ -576,72 +497,15 @@ function atualizarCalculo() {
   $("#c-mais1").hidden = !viraDia(form);
 }
 
+const validarPeriodos = (periodos) => validarPares(periodos, rotuloPar);
+
 function validar(v) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v.data)) return "Informe a data.";
   const erroHorarios = modoPares() ? validarPeriodos(v.periodos) : validarTurno(v);
   if (erroHorarios) return erroHorarios;
   if (dados.registros[chaveRegistro(v.data, ui.cliente)] && v.data !== v.original) return `Já existe um registro em ${curta(v.data)}. Para alterá-lo, escolha esse dia de novo no calendário ou toque nele em Registros.`;
-  const conflito = pontoSobreposto(v);
+  const conflito = pontoSobreposto(v, dados.registros, ui.cliente);
   if (conflito) return `Este horário se sobrepõe ao ponto da ${nomeCliente(conflito.cliente)} de ${curta(conflito.data)} (${conflito.inicio}–${conflito.fim}).`;
-  return "";
-}
-
-function validarTurno(v) {
-  if (!v.inicio) return "Informe o horário de início.";
-  if (!horaOk(v.inicio)) return `Horário de início inválido ("${v.inicio}"). Digite no formato hh:mm, ex.: 14:35.`;
-  if (v.fim && !horaOk(v.fim)) return `Horário de fim inválido ("${v.fim}"). Digite no formato hh:mm, ex.: 23:30.`;
-  if (v.fim && v.fim === v.inicio) return "Início e fim não podem ser iguais.";
-  if (v.fim && v.jantar && minutosTrabalhados({ ...v, jantar: false }) <= 60) return "O turno tem 1h ou menos: use pausa 0 ou corrija os horários.";
-  return validarAlmoco(v);
-}
-
-// Vários pares: nenhum campo é obrigatório (o vazio não conta). Basta um horário preenchido;
-// as batidas precisam seguir em ordem ao longo do turno (pode passar da meia-noite, até 24 h).
-function validarPeriodos(periodos) {
-  const campo = (i) => `"${i % 2 ? "Até" : "De"}" (${rotuloPar(i >> 1)})`;
-  for (let i = 0; i < periodos.length; i++) {
-    const [de, ate] = periodos[i];
-    if (de && !horaOk(de)) return `Horário ${campo(2 * i)} inválido ("${de}"). Digite no formato hh:mm, ex.: 08:00.`;
-    if (ate && !horaOk(ate)) return `Horário ${campo(2 * i + 1)} inválido ("${ate}"). Digite no formato hh:mm, ex.: 12:00.`;
-  }
-  const b = batidasNGC(periodos);
-  if (!b.length) return "Preencha pelo menos um horário.";
-  for (let k = 1; k < b.length; k++) {
-    // Saída igual à entrada não vale; entre uma saída e a próxima entrada, pode (intervalo zero).
-    if (b[k].m < b[k - 1].m || (k % 2 === 1 && b[k].m === b[k - 1].m))
-      return `Os horários precisam seguir em ordem: o ${campo(b[k].campo)} (${b[k].h}) está antes ou igual ao ${campo(b[k - 1].campo)} (${b[k - 1].h}).`;
-  }
-  return "";
-}
-
-// Intervalo do turno em minutos absolutos, para comparar pontos de datas diferentes.
-function intervaloDoTurno(r) {
-  const [a, m, d] = r.data.split("-").map(Number);
-  const base = Date.UTC(a, m - 1, d) / 60000;
-  let fim = minutosDe(r.fim);
-  if (fim < minutosDe(r.inicio)) fim += 1440;
-  return [base + minutosDe(r.inicio), base + fim];
-}
-
-function pontoSobreposto(v) {
-  if (!v.fim) return null;
-  const [ini, fim] = intervaloDoTurno(v);
-  return Object.values(dados.registros).find((r) => {
-    if (r.cliente === ui.cliente || !horaOk(r.inicio) || !horaOk(r.fim)) return false;
-    const [a, b] = intervaloDoTurno(r);
-    return ini < b && a < fim;
-  });
-}
-
-function validarAlmoco({ inicio, fim, almocoSaida: saida, almocoVolta: volta }) {
-  if (saida && !horaOk(saida)) return `Saída do almoço inválida ("${saida}"). Digite no formato hh:mm, ex.: 12:00.`;
-  if (volta && !horaOk(volta)) return `Volta do almoço inválida ("${volta}"). Digite no formato hh:mm, ex.: 13:00.`;
-  if (volta && !saida) return "Informe a saída do almoço.";
-  if (saida && !volta && fim) return "Informe a volta do almoço.";
-  if (!saida || !volta) return "";
-  const rel = (h) => (minutosDe(h) - minutosDe(inicio) + 1440) % 1440;
-  if (rel(saida) === 0 || rel(volta) <= rel(saida) || (fim && rel(volta) >= rel(fim)))
-    return "O almoço precisa ficar dentro do turno: depois do início e antes do fim.";
   return "";
 }
 
@@ -685,10 +549,6 @@ function escolherData(data) {
     avisar(`Ponto de ${curta(data)} aberto para editar`);
     if (tambem.length) mostrarInfo("Outro cliente no mesmo dia", `O dia ${curta(data)} também tem ponto da ${tambem.join(" e da ")}. Para vê-lo, escolha o cliente no topo e a data de novo.`);
   }
-}
-
-function temHorarioDigitado(f) {
-  return [f.inicio, f.fim, f.almocoSaida, f.almocoVolta, ...(f.periodos || []).flat()].some(Boolean);
 }
 
 function gravarRegistro(f) {
@@ -946,7 +806,7 @@ function confirmarModelo() {
 function removerModelo(id) {
   const qtd = Object.values(dados.registros).filter((r) => r.cliente === id).length;
   if (!confirm(`Remover a planilha ${nomeCliente(id)} deste aparelho?${qtd ? ` Os ${qtd} pontos dela continuam salvos e voltam a aparecer se você importar a planilha de novo.` : ""}`)) return;
-  try { localStorage.removeItem(chaveModelo(id)); } catch { return mostrarErro("Planilha não removida", "Confira a permissão de armazenamento do aparelho."); }
+  try { apagarModelo(id); } catch { return mostrarErro("Planilha não removida", "Confira a permissão de armazenamento do aparelho."); }
   delete modelos[id];
   if (ui.cliente === id) {
     ui.cliente = clienteInicial();
@@ -1147,20 +1007,6 @@ async function gerarSoComprovante() {
   }
 }
 
-// Modelos guardados antes do adaptador: o app analisa o arquivo guardado uma vez e passa a usar o perfil.
-// Os padrões e itens adicionados (centro de custo da COMAU, commessa da GME) vão para a lista certa.
-function migrarListas(id, perfil, c = dados.config) {
-  const out = {};
-  for (const ls of perfil.listas) {
-    const rot = semAcento(ls.rotulo);
-    if (/centro|projeto/.test(rot) && (id === "comau" || c.centrosExtras?.length) && !out.centro)
-      out[ls.col] = { padrao: c.centroPadrao || undefined, extras: (c.centrosExtras || []).map((x) => ({ codigo: x, linha: "" })) };
-    if (/commessa|comessa/.test(rot))
-      out[ls.col] = { padrao: c.commessaPadrao || undefined, extras: c.commessasExtras || [] };
-  }
-  return out;
-}
-
 // Modelos sem leitura (antigos) ou lidos por um detector mais velho: o app analisa o arquivo guardado de novo
 // (alguns instantes) e reaplica as correções de coluna do usuário. Assim toda melhoria vale para as planilhas já importadas.
 async function prepararModelos() {
@@ -1172,7 +1018,7 @@ async function prepararModelos() {
       m.perfil = aplicarAjustes(analisar(await lerPlanilha(window.JSZip, deBase64(m.base64))), m.ajustes);
       m.nome = m.nome || NOMES_ANTIGOS[id] || id.toUpperCase();
       if (m.zerarVazios === undefined) m.zerarVazios = id === "ngc";
-      m.listas = m.listas || migrarListas(id, m.perfil);
+      m.listas = m.listas || migrarListas(id, m.perfil, dados.config);
       guardarModelo(id, m);
       mudou = true;
     } catch { /* sem perfil, a tela usa início, fim e pausa; a planilha pede um modelo novo ao gerar */ }
@@ -1855,7 +1701,6 @@ document.addEventListener("visibilitychange", () => {
 // O iPhone costuma só retomar o app aberto. Ao voltar para ele (e a cada 30 min aberto), procura versão nova.
 // Quando ela já foi baixada, aparece uma faixa no topo: "Atualizar agora" recarrega o app na versão nova.
 // Se mesmo assim não atualizar, "Como fechar o app" ensina a fechar e abrir de novo, passo a passo.
-const CHAVE_ATUALIZANDO = "ponto-comau.atualizando";
 let versaoApp = "";
 
 function numeroVersao(v) { return String(v || "").replace(/^ponto-v/, ""); }
