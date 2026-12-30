@@ -3,7 +3,7 @@ import { CHAVE_GASTOS, lerGastos, gastosVisiveis, travado } from "./gastos-dados
 import { sincronizarGastos, pendenciasGastos } from "./gastos-nuvem.js";
 import { telaGastos, acoesGastos, formularioGasto, exportarGastos } from "./gastos.js";
 import { conectar, desconectar, estadoPainel, aoMudarPainel, registrarMudancas, enviarFila } from "./sincronizacao.js";
-import { ErroPlanilha, minutosDe, batidasNGC, pausaMinutos } from "./xlsm.js";
+import { minutosDe, batidasNGC, pausaMinutos } from "./xlsm.js";
 import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./adaptador.js";
 import { ErroGeracao } from "./geracao.js";
 import {
@@ -1711,7 +1711,7 @@ function mostrarInfo(titulo, mensagem) {
     </div>`);
 }
 
-const mensagemDe = (e) => (e instanceof ErroPlanilha || e instanceof ErroAdaptador || e instanceof ErroGeracao ? e.message : `Erro inesperado: ${e.message || e}`);
+const mensagemDe = (e) => (e instanceof ErroAdaptador || e instanceof ErroGeracao ? e.message : `Erro inesperado: ${e.message || e}`);
 
 let avisoTimer;
 function avisar(texto) {
