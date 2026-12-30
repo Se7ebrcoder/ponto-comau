@@ -1,4 +1,4 @@
-import { dataDe, SEMANA, MESES, pad } from "./exportacao.js";
+import { dataDe, SEMANA, MESES, pad } from "./src/nucleo/datas.js";
 import { painelGastos } from "./sincronizacao.js";
 import { novoId, gastosVisiveis, travado, reais, total, plural, salvarGasto, guardarNotas, lerNota, apagarNotas } from "./gastos-dados.js";
 import { relatorio } from "./gastos-relatorio.js";

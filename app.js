@@ -3,13 +3,16 @@ import { CHAVE_GASTOS, lerGastos, gastosVisiveis, travado } from "./gastos-dados
 import { sincronizarGastos, pendenciasGastos } from "./gastos-nuvem.js";
 import { telaGastos, acoesGastos, formularioGasto, exportarGastos } from "./gastos.js";
 import { conectar, desconectar, estadoPainel, aoMudarPainel, registrarMudancas, enviarFila } from "./sincronizacao.js";
-import { minutosDe, batidasNGC, pausaMinutos } from "./xlsm.js";
+import { MIME_XLSM, MIME_XLSX, deBase64 } from "./src/nucleo/arquivos.js";
+import { MESES, SEMANA, pad, semAcento, dataDe, dataBR, horaOk } from "./src/nucleo/datas.js";
+import {
+  minutosDe, batidasNGC, pausaMinutos, periodosVazios, soValidos, minutosTrabalhados, fmtHM, viraDia, periodosDoPonto,
+} from "./src/nucleo/horas.js";
+import { registrosDoMes, registrosDoPeriodo } from "./src/nucleo/registros.js";
 import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./adaptador.js";
 import { ErroGeracao } from "./geracao.js";
 import {
-  exportarMes, exportarPeriodo, criarComprovante, registrosDoMes, registrosDoPeriodo,
-  MESES, SEMANA, MIME_XLSM, MIME_XLSX, pad, semAcento, dataDe, dataBR, horaOk, deBase64,
-  periodosVazios, soValidos, minutosTrabalhados, fmtHM, viraDia, periodosDoPonto,
+  exportarMes, exportarPeriodo, criarComprovante,
   aplicarAjustes, valorLista, confLista, rotuloPar as rotuloDoPar, listasDe as listasDoModelo,
   opcoesLista as opcoesDoModelo, rotuloOpcao as rotuloDaOpcao, padraoLista as padraoDoModelo,
 } from "./exportacao.js";

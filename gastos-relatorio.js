@@ -1,4 +1,4 @@
-import { dataBR, semAcento } from "./exportacao.js";
+import { dataBR, semAcento } from "./src/nucleo/datas.js";
 import { lerNota, plural, reais, total } from "./gastos-dados.js";
 
 // PDF A4 com texto em WinAnsi e as fotos JPEG embutidas sem nova compressão.

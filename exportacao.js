@@ -1,53 +1,15 @@
 // Geração no navegador. O modelo tem o formato usado na importação do app.
 // registros pode ser o mapa salvo ou um array. O mês vai de 1 a 12 e as datas são AAAA-MM-DD.
-import { minutosDe, pausaMinutos, trechosDosPeriodos } from "./xlsm.js";
+import { MIME_XLSM, MIME_XLSX, deBase64 } from "./src/nucleo/arquivos.js";
+import { MESES, SEMANA, pad, semAcento, dataDe, dataBR } from "./src/nucleo/datas.js";
+import { pausaDe, soValidos, minutosTrabalhados, fmtHM, viraDia, periodosDoPonto } from "./src/nucleo/horas.js";
+import { doCliente, registrosDoMes, registrosDoPeriodo } from "./src/nucleo/registros.js";
 import { conferirColunas } from "./adaptador.js";
 import { gerarComPerfil, nomeGerado, ErroGeracao } from "./geracao.js";
 import { desenharComprovante } from "./comprovante.js";
 
-export const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
-export const SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
-export const MIME_XLSM = "application/vnd.ms-excel.sheet.macroEnabled.12";
-export const MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 // A planilha gerada sai no formato do modelo: .xlsm (com macros) ou .xlsx.
 const mimeDe = (r) => (r.extensao === "xlsm" ? MIME_XLSM : MIME_XLSX);
-
-export const pad = (n) => String(n).padStart(2, "0");
-export const semAcento = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-export const dataDe = (chave) => { const [a, m, d] = chave.split("-").map(Number); return new Date(a, m - 1, d); };
-export const dataBR = (c) => `${c.slice(8, 10)}/${c.slice(5, 7)}/${c.slice(0, 4)}`;
-export const horaOk = (s) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s || "");
-export const deBase64 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer;
-
-// ---------- Cálculos ----------
-// Enquanto o almoço está sendo digitado, só vale quando os dois horários estão completos.
-const pausaDe = (r) => pausaMinutos(horaOk(r.almocoSaida) && horaOk(r.almocoVolta) ? r : { jantar: r.jantar });
-// Planilha com vários pares de horário (ex.: manhã, tarde e noite): os campos De/Até são batidas em ordem,
-// pulando as vazias, que formam pares entrada/saída: De 08:00 no 1º, 11:00–12:00 no 2º e Até 20:00 no 3º
-// = 08:00–11:00 e 12:00–20:00 (almoço de 11 a 12). Nenhum campo é obrigatório; o vazio não conta.
-// 00:00 digitado é meia-noite. Horário incompleto (digitando) conta como vazio.
-export const periodosVazios = (n = 3) => Array.from({ length: n }, () => ["", ""]);
-export const soValidos = (periodos) => periodos.map((p) => p.map((h) => (horaOk(h) ? h : "")));
-const trechosValidos = (periodos) => trechosDosPeriodos(soValidos(periodos));
-export function minutosTrabalhados(r) {
-  if (r.periodos) return trechosValidos(r.periodos).reduce((s, { a, b }) => s + (b > a ? b - a : 0), 0);
-  if (!horaOk(r.inicio) || !horaOk(r.fim)) return 0;
-  let min = minutosDe(r.fim) - minutosDe(r.inicio);
-  if (min < 0) min += 1440;
-  return Math.max(0, min - pausaDe(r));
-}
-export const fmtHM = (min) => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
-export const viraDia = (r) => (r.periodos ? trechosValidos(r.periodos).some(({ b }) => b > 1440)
-  : horaOk(r.inicio) && horaOk(r.fim) && minutosDe(r.fim) < minutosDe(r.inicio));
-
-// Horários de um ponto nos pares da planilha. Pontos de início/almoço/fim viram horários em sequência.
-export function periodosDoPonto(r, n) {
-  const p = periodosVazios(n);
-  if (r.periodos) { r.periodos.forEach((par, i) => { if (i < n) p[i] = [par[0] || "", par[1] || ""]; }); return p; }
-  const campos = [r.inicio, ...(horaOk(r.almocoSaida) ? [r.almocoSaida, r.almocoVolta || ""] : []), r.fim].map((h) => h || "");
-  campos.forEach((h, k) => { if (k < 2 * n) p[k >> 1][k % 2] = h; });
-  return p;
-}
 
 // ---------- Perfil e listas ----------
 // Colunas escolhidas pelo usuário na confirmação, por cima do que o detector achou.
@@ -86,21 +48,6 @@ function listasParaGerar(modelo, perfil) {
   return Object.fromEntries(perfil.listas.map((ls) => [ls.col, {
     padrao: padraoLista(ls, modelo), extras: confLista(ls, modelo).extras || [],
   }]));
-}
-
-// ---------- Seleção dos pontos ----------
-const doCliente = (registros, cliente) => Object.values(registros).filter((r) => r.cliente === cliente);
-
-export function registrosDoMes(registros, cliente, ano, mes) {
-  const prefixo = `${ano}-${pad(mes)}-`;
-  return doCliente(registros, cliente)
-    .filter((r) => r.data.startsWith(prefixo))
-    .sort((a, b) => a.data.localeCompare(b.data));
-}
-
-export function registrosDoPeriodo(registros, de, ate) {
-  return Object.values(registros).filter((r) => r.data >= de && r.data <= ate)
-    .sort((a, b) => a.data.localeCompare(b.data));
 }
 
 // ---------- Planilhas ----------

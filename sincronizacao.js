@@ -1,4 +1,4 @@
-import { deBase64, MIME_XLSM, MIME_XLSX } from "./exportacao.js";
+import { deBase64, MIME_XLSM, MIME_XLSX } from "./src/nucleo/arquivos.js";
 
 const SUPABASE_URL = "https://wspdbjcifnydhnqzlmok.supabase.co";
 const SUPABASE_CHAVE_PUBLICA = "sb_publishable_Kgz-ke0GdwH4cJFf10HRHQ_DiQdsl8t";
