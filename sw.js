@@ -17,6 +17,7 @@ const ARQUIVOS = [
   "src/telas/modelo.js", "src/telas/gerar.js",
   "src/telas/painel.js",
   "src/telas/ajustes.js",
+  "src/telas/backup.js",
   "vendor/jszip.min.js", "fonts/manrope-latin-wght-normal.woff2",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/logo.jpg",
 ];
