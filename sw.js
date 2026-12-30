@@ -1,6 +1,6 @@
 // Guarda os arquivos do app no aparelho para funcionar sem internet.
 // Ao publicar uma nova versão, aumente VERSAO para os aparelhos baixarem os arquivos novos.
-const VERSAO = "ponto-v44";
+const VERSAO = "ponto-v45";
 const PREFIXO = "automisa:" + self.registration.scope + ":";
 const CACHE = PREFIXO + VERSAO;
 const ARQUIVOS = [
@@ -11,7 +11,7 @@ const ARQUIVOS = [
   "src/planilha/listas.js", "src/planilha/exportacao.js", "src/planilha/comprovante.js",
   "src/dados/armazenamento.js", "src/dados/backup.js", "src/dados/gastos.js",
   "src/nuvem/sincronizacao.js", "src/nuvem/gastos.js", "src/relatorios/gastos-pdf.js",
-  "src/ui/dom.js", "src/ui/dialogos.js", "src/ui/tema.js",
+  "src/ui/dom.js", "src/ui/dialogos.js", "src/ui/tema.js", "src/ui/turnstile.js",
   "src/telas/inicio.js", "src/telas/registrar.js", "src/telas/registros.js", "src/telas/gastos.js",
   "src/telas/modelo.js", "src/telas/gerar.js", "src/telas/ajustes.js", "src/telas/painel.js", "src/telas/backup.js",
   "vendor/jszip.min.js", "fonts/manrope-latin-wght-normal.woff2",

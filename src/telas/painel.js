@@ -4,6 +4,9 @@ import { pendenciasGastos } from "../nuvem/gastos.js";
 import { estadoPainel, conectar, desconectar, registrarMudancas, enviarFila } from "../nuvem/sincronizacao.js";
 import { abrirDialogo, fecharDialogo, avisar, mostrarErro } from "../ui/dialogos.js";
 import { esc, $ } from "../ui/dom.js";
+import { renderizar } from "../ui/turnstile.js";
+
+const CHAVE_TURNSTILE = "0x4AAAAAAHJ9JbcOWXwwWS50";
 
 // ---------- Aviso de privacidade (LGPD) ----------
 // Texto genérico: o nome da empresa e o contato ficam com o responsável, nunca no código público.
@@ -11,6 +14,7 @@ const AVISO_PRIVACIDADE = `
   <h3>Sem conexão com o painel</h3>
   <p>Seus pontos, planilhas, gastos, notas e backups ficam só neste aparelho. O app não envia nada para a internet.</p>
   <h3>Ao conectar ao painel da empresa</h3>
+  <p>Ao conectar, a Cloudflare, por meio do serviço Turnstile, verifica uma única vez se quem está se conectando é uma pessoa e não um robô. Essa verificação só acontece na tela de conexão.</p>
   <p><b>O que é enviado:</b> a data, os horários, as pausas, as observações e as opções de cada ponto, e os modelos de planilha importados neste aparelho (com os dados que já estiverem neles, como nome, função e cliente).</p>
   <p>Os gastos lançados e as fotos e PDFs das notas também vão para o painel, para conferência e reembolso.</p>
   <p><b>Para quê:</b> para a empresa que forneceu a sua chave conferir suas horas e gerar suas planilhas e comprovantes.</p>
@@ -63,27 +67,57 @@ export function abrirConexao(enviarGastos) {
     <label class="lbl-forte" for="chave-painel">Chave do painel</label>
     <input class="campo-texto" id="chave-painel" autocapitalize="characters" autocomplete="off" spellcheck="false" autocorrect="off" required>
     <label class="linha"><input type="checkbox" required><span class="lbl cresce">Li o aviso de privacidade e autorizo o envio ao painel.</span></label>
+    <div id="verificacao-painel" style="min-height:65px;text-align:center"></div>
     <p class="dica" role="alert" style="color:var(--perigo)"></p>
+    <button type="button" class="link" id="repetir-verificacao" hidden>Tentar de novo</button>
     <div class="pilha">
-      <button type="submit" class="primario">Conectar ao painel</button>
+      <button type="submit" class="primario" disabled>Conectar ao painel</button>
       <button type="button" class="secundario" data-acao="fechar">Cancelar</button>
     </div>
   </form>`);
   const formulario = $("#conexao-painel"), campo = $("#chave-painel");
+  const autorizacao = $("[type=checkbox]", formulario), botao = $("[type=submit]", formulario);
+  const erro = $("[role=alert]", formulario), repetir = $("#repetir-verificacao");
   const controle = new AbortController();
+  let widget, captcha = "", conectando = false;
+
+  function atualizarBotao() {
+    botao.disabled = conectando || !campo.value.trim() || !autorizacao.checked || !captcha;
+  }
+  function verificar() {
+    widget?.remover();
+    repetir.hidden = true;
+    erro.textContent = "";
+    widget = renderizar($("#verificacao-painel"), CHAVE_TURNSTILE, token => {
+      captcha = token;
+      atualizarBotao();
+    }, () => {
+      captcha = "";
+      atualizarBotao();
+      erro.textContent = "Não foi possível carregar a verificação de segurança. Confira a internet e tente de novo.";
+      repetir.hidden = false;
+    });
+  }
+  campo.oninput = autorizacao.onchange = atualizarBotao;
+  repetir.onclick = verificar;
+  verificar();
   $("#dialogo").addEventListener("close", () => {
     campo.value = "";
+    captcha = "";
     controle.abort();
+    widget.remover();
   }, { once: true });
   formulario.onsubmit = async (e) => {
     e.preventDefault();
-    const botao = formulario.querySelector("button"), erro = formulario.querySelector("[role=alert]");
+    atualizarBotao();
     if (botao.disabled) return;
+    conectando = true;
     botao.disabled = true;
     botao.textContent = "Conectando…";
     erro.textContent = "";
     try {
-      const pedido = conectar(campo.value, dados, modelos, controle.signal);
+      const pedido = conectar(campo.value, dados, modelos, controle.signal, captcha);
+      captcha = "";
       campo.value = "";
       await pedido;
       fecharDialogo();
@@ -91,8 +125,12 @@ export function abrirConexao(enviarGastos) {
       enviarGastos();
     } catch (e) {
       erro.textContent = e instanceof DOMException ? "Confira a permissão de armazenamento do aparelho." : e.message;
-      botao.disabled = false;
+    } finally {
+      conectando = false;
       botao.textContent = "Conectar ao painel";
+      captcha = "";
+      atualizarBotao();
+      widget.resetar();
     }
   };
 }
