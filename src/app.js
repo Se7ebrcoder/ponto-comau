@@ -1,36 +1,37 @@
 import {
-  CHAVE_BOAS_VINDAS, NOMES_ANTIGOS, apagarModelo, migrarListas, normalizarRegistros, PADRAO, chaveModelo,
-  CHAVE, chaveRegistro, CHAVE_ATUALIZANDO,
+  normalizarRegistros, PADRAO, NOMES_ANTIGOS, migrarListas, chaveModelo, CHAVE, chaveRegistro,
+  CHAVE_ATUALIZANDO,
 } from "./dados/armazenamento.js";
 import { gerarBackup, MAX_BACKUP, ErroBackup, validarBackup, mesclarGastos, gravarRestauracao } from "./dados/backup.js";
 import { gastosVisiveis, travado, lerGastos, CHAVE_GASTOS } from "./dados/gastos.js";
 import {
-  render, ui, salvar, pedirPersistencia, navegar, clientesComModelo, nomeCliente, modelos, guardarModelo,
-  dados, definirForm, formNovo, clienteInicial, nPares, variosClientes, ROTULO_GERAR, clientesConhecidos,
-  listasDe, campoLista, padraoLista, modoPares, temColunaPausa, rotuloOpcao, opcoesLista, form,
-  validarPeriodos, restaurarDados, carregarEstado, registrarTelas, excluirRegistro, formDe, trocarCliente,
-  NOVO_ITEM,
+  render, ui, salvar, pedirPersistencia, navegar, dados, modelos, nomeCliente, variosClientes, listasDe,
+  campoLista, padraoLista, modoPares, temColunaPausa, clientesComModelo, rotuloOpcao, opcoesLista,
+  guardarModelo, form, validarPeriodos, restaurarDados, carregarEstado, registrarTelas, ROTULO_GERAR,
+  excluirRegistro, definirForm, formNovo, formDe, trocarCliente, NOVO_ITEM,
 } from "./estado.js";
-import { MIME_XLSM, MIME_XLSX, paraBase64, deBase64 } from "./nucleo/arquivos.js";
-import { pad, chaveData, semAcento, dataDe, dataBR, MESES, dataExtensa, horaAgora, curta, horaOk } from "./nucleo/datas.js";
-import { fmtHM, validarTurno } from "./nucleo/horas.js";
-import { registrosDoPeriodo } from "./nucleo/registros.js";
+import { deBase64 } from "./nucleo/arquivos.js";
+import { pad, chaveData, dataExtensa, horaAgora, curta, horaOk } from "./nucleo/datas.js";
+import { validarTurno } from "./nucleo/horas.js";
 import { sincronizarGastos, pendenciasGastos } from "./nuvem/gastos.js";
-import { registrarMudancas, estadoPainel, conectar, desconectar, enviarFila, aoMudarPainel } from "./nuvem/sincronizacao.js";
-import { conferirTamanho, lerPlanilha, analisar, VERSAO_ADAPTADOR } from "./planilha/adaptador.js";
-import { exportarMes, exportarPeriodo, criarComprovante } from "./planilha/exportacao.js";
-import { aplicarAjustes, confLista } from "./planilha/listas.js";
+import { estadoPainel, conectar, desconectar, registrarMudancas, enviarFila, aoMudarPainel } from "./nuvem/sincronizacao.js";
+import { analisar, lerPlanilha } from "./planilha/adaptador.js";
+import { confLista, aplicarAjustes } from "./planilha/listas.js";
 import { formularioGasto, telaGastos, acoesGastos, exportarGastos } from "./telas/gastos.js";
+import { gerar, gerarSoComprovante, abrirPeriodo, gerarPorPeriodo } from "./telas/gerar.js";
 import {
   telaInicio, atualizarRelogio, pararRelogio, marcarAgora, escolherPausaHoje, salvarHoraHoje,
 } from "./telas/inicio.js";
 import {
+  confirmarModelo, removerModelo, alternarZerar, escolherModelo, prepararModelos, pedirPlanilhaSeFaltar,
+} from "./telas/modelo.js";
+import {
   lerFormulario, telaRegistrar, atualizarCalculo, abrirHoje, salvarRegistro, escolherData,
 } from "./telas/registrar.js";
 import { telaRegistros, atualizarBotaoGerar, mudarMes } from "./telas/registros.js";
-import { abrirDialogo, avisar, mostrarErro, mensagemDe, fecharDialogo } from "./ui/dialogos.js";
+import { abrirDialogo, avisar, fecharDialogo, mostrarErro } from "./ui/dialogos.js";
 import {
-  $, esc, escolherArquivo, entregarArquivos, baixarArquivos, cap, navegacaoMes, mascaraHora, completarHora,
+  $, esc, baixarArquivos, entregarArquivos, escolherArquivo, cap, navegacaoMes, mascaraHora, completarHora,
 } from "./ui/dom.js";
 import { temaEscolhido, escolherTema, temaEfetivo, aplicarTema } from "./ui/tema.js";
 
@@ -73,357 +74,6 @@ function enviarGastos() {
     }
     atualizarPainel();
   });
-}
-
-// ---------- Gerar planilha ----------
-// Ao abrir o app sem planilha, pede para importar (uma vez por abertura; "Agora não" deixa só o aviso da tela).
-function pedirPlanilhaSeFaltar({ sempre = false } = {}) {
-  if (clientesComModelo().length || $("#dialogo").open) return;
-  try {
-    if (!sempre && sessionStorage.getItem(CHAVE_BOAS_VINDAS)) return;
-    sessionStorage.setItem(CHAVE_BOAS_VINDAS, "1");
-  } catch { /* sem armazenamento da sessão: pede mesmo assim */ }
-  abrirDialogo(`<div class="folha">
-      <h2>Bem-vindo ao Ponto Automisa</h2>
-      <p class="sub-folha">Para começar, importe a planilha de horas do seu cliente (pode ser de qualquer mês). O app analisa a planilha e monta a tela de ponto igual a ela. Ela fica guardada neste aparelho.</p>
-      <div class="pilha">
-        <button class="primario" data-acao="modelo">Importar planilha</button>
-        <button class="secundario" data-acao="restaurar">Já uso o app: restaurar um backup</button>
-        <button class="link mudo" style="width:100%;min-height:44px" data-acao="fechar">Agora não</button>
-      </div>
-    </div>`);
-}
-
-// ---------- Modelo da planilha: importar, analisar e confirmar ----------
-// O app analisa qualquer planilha de horas (adaptador) e mostra o que entendeu antes de usar.
-let importacao = null;
-
-async function escolherModelo(idTrocar = null) {
-  const arq = await escolherArquivo(`.xlsm,.xlsx,${MIME_XLSM},${MIME_XLSX}`);
-  if (!arq) return;
-  abrirDialogo(`<div class="folha">
-      <h2>Analisando a planilha…</h2>
-      <p class="sub-folha">${esc(arq.name)}</p>
-      <div class="carregando" aria-hidden="true"></div>
-    </div>`);
-  try {
-    conferirTamanho(arq.size);
-    const buffer = await arq.arrayBuffer();
-    const pl = await lerPlanilha(window.JSZip, buffer);
-    const perfil = analisar(pl);
-    importacao = { arquivo: arq.name, buffer, pl, perfil, idTrocar };
-    mostrarConfirmacao();
-  } catch (e) {
-    mostrarErro("Não consegui entender esta planilha", `${mensagemDe(e)} Escolha uma planilha de horas com uma linha por dia (dias 1 a 31) e colunas de entrada e saída.`);
-  }
-}
-
-// Nome sugerido para o cliente: palavra conhecida no nome do arquivo (COMAU, GME, NGC...) ou o nome do arquivo.
-function sugestaoNome(arquivo) {
-  const base = String(arquivo).replace(/\.[^.]+$/, "");
-  const conhecido = base.match(/\b(COMAU|GME|NGC)\b/i) || base.match(/(?:^|[_\- ])([A-Z]{2,}[A-Z0-9]*)(?=[_\- ]|$)/);
-  return (conhecido ? conhecido[1] : base.split(/[_\-]/)[0]).toUpperCase().slice(0, 24);
-}
-
-function valorCelula(pl, ref) {
-  const v = ref ? pl.celulas.get(ref)?.v : null;
-  return v === null || v === undefined ? "" : String(v).trim();
-}
-
-function mostrarConfirmacao() {
-  const { arquivo, pl, perfil, idTrocar } = importacao;
-  const nome = idTrocar ? nomeCliente(idTrocar) : sugestaoNome(arquivo);
-  const cab = perfil.cabecalhos || {};
-  const colunas = Object.keys(cab).sort((a, b) => a.length - b.length || a.localeCompare(b));
-  const opcoesCol = (atual, vazio) => `${vazio ? `<option value="" ${!atual ? "selected" : ""}>${vazio}</option>` : ""}${colunas.map((c) =>
-    `<option value="${c}" ${c === atual ? "selected" : ""}>${c} · ${esc(cab[c].split(" / ").pop().slice(0, 28))}</option>`).join("")}`;
-  const linha = (rotulo, conteudo) => `<div class="linha empilhada"><span class="lbl">${rotulo}</span>${conteudo}</div>`;
-  const sel = (id, atual, vazio) => `<select id="${id}" class="opcao">${opcoesCol(atual, vazio)}</select>`;
-  const funcionario = valorCelula(pl, perfil.funcionario?.ref).split("/")[0].trim();
-  const pares = perfil.pares.map((p, i) => linha(perfil.pares.length > 1 ? `${esc(p.rotulo || `${i + 1}º horário`)}: entrada e saída` : "Início e fim",
-    `<div class="duas">${sel(`i-p${i}-e`, p.entrada)}${sel(`i-p${i}-s`, p.saida)}</div>`)).join("");
-  const listas = perfil.listas.filter((ls) => ls.opcoes.length || ls.origem);
-  const existente = !idTrocar && clientesComModelo().find((c) => nomeCliente(c).toLowerCase() === nome.toLowerCase());
-  abrirDialogo(`<div class="folha">
-      <h2>Confira a planilha</h2>
-      <p class="sub-folha">${esc(arquivo)}<br>Veja se o app entendeu certo. Se algo estiver errado, corrija a coluna.</p>
-      ${linha("Nome do cliente", `<input id="i-nome" class="campo-texto" maxlength="24" autocomplete="off" value="${esc(nome)}" aria-label="Nome do cliente">`)}
-      <p class="dica" style="margin:4px 0 10px">${existente ? `Já existe a planilha ${esc(nome)}: ela será trocada por esta, e os pontos continuam.` : "Aparece no seletor de cliente, no topo do app."}</p>
-      <ul class="resumo-planilha">
-        <li><b>Funcionário:</b> ${esc(funcionario || "não encontrado")}</li>
-        <li><b>Dias do mês:</b> linhas ${perfil.linhaInicial} a ${perfil.linhaFinal} (coluna ${perfil.colData})</li>
-        <li><b>Mês:</b> célula ${esc(perfil.mes?.ref || "—")}${perfil.mes?.ano ? ` · ano em ${perfil.mes.ano}` : ""}</li>
-        <li><b>Total do mês:</b> ${perfil.total ? `célula ${perfil.total.ref}` : "não encontrado"}</li>
-        ${listas.length ? `<li><b>Listas:</b> ${listas.map((ls) => `${esc(ls.rotulo)} (${ls.opcoes.length} opções)`).join(" · ")}</li>` : ""}
-      </ul>
-      ${pares}
-      ${perfil.pares.length === 1 ? linha("Intervalo", sel("i-pausa", perfil.pausa, "Sem coluna de intervalo")) : ""}
-      ${linha("Observação", sel("i-obs", perfil.observacao, "Sem coluna de observação"))}
-      <p id="erro-colunas" role="alert" hidden></p>
-      ${perfil.pares.length > 1 ? `<div class="linha alta">
-        <div class="cresce pilha-v">
-          <span class="lbl-forte">Horários vazios com 00:00</span>
-          <span class="dica">Nos dias do mês, campo sem horário é gravado como 00:00</span>
-        </div>
-        <button class="interruptor" data-acao="i-zerar" role="switch" aria-checked="${importacao.zerar ?? /ngc/i.test(nome)}" aria-label="Preencher horários vazios com 00:00"><span></span></button>
-      </div>` : ""}
-      <div class="pilha" style="margin-top:16px">
-        <button class="primario" data-acao="confirmar-modelo">Usar esta planilha</button>
-        <button class="secundario" data-acao="fechar">Cancelar</button>
-      </div>
-    </div>`);
-}
-
-// Id do cliente: o antigo (comau, gme, ngc) quando o nome bate e está livre; senão, um id novo.
-function idParaNome(nome) {
-  const antigo = Object.keys(NOMES_ANTIGOS).find((id) => NOMES_ANTIGOS[id].toLowerCase() === nome.toLowerCase());
-  if (antigo && !modelos[antigo]) return antigo;
-  let id = semAcento(nome).replace(/[^a-z0-9]+/g, "").slice(0, 16) || "cliente";
-  if (id === "comau" || id === "gme" || id === "ngc" || modelos[id]) id = `${id}${Date.now().toString(36).slice(-4)}`;
-  return id;
-}
-
-function confirmarModelo() {
-  if (!importacao) return fecharDialogo();
-  const { arquivo, buffer, pl, idTrocar } = importacao;
-  let perfil = importacao.perfil;
-  const nome = ($("#i-nome").value.trim() || sugestaoNome(arquivo)).toUpperCase();
-  // Correções do usuário nas colunas: valem agora e são reaplicadas quando o app reler a planilha.
-  // Guarda só o que o usuário mudou (o resto segue o detector, que pode melhorar depois).
-  const ajustes = {};
-  const pares = perfil.pares.map((_, i) => ({ entrada: $(`#i-p${i}-e`).value, saida: $(`#i-p${i}-s`).value }));
-  if (pares.some((x, i) => x.entrada !== perfil.pares[i].entrada || x.saida !== perfil.pares[i].saida)) ajustes.pares = pares;
-  if ($("#i-pausa") && ($("#i-pausa").value || null) !== perfil.pausa) ajustes.pausa = $("#i-pausa").value || null;
-  if ($("#i-obs") && ($("#i-obs").value || null) !== perfil.observacao) ajustes.observacao = $("#i-obs").value || null;
-  try { perfil = aplicarAjustes(perfil, ajustes); }
-  catch (e) {
-    const erro = $("#erro-colunas");
-    erro.textContent = mensagemDe(e);
-    erro.hidden = false;
-    erro.scrollIntoView({ block: "nearest" });
-    return;
-  }
-  const zerar = $('[data-acao="i-zerar"]')?.getAttribute("aria-checked") === "true";
-  const id = idTrocar || clientesComModelo().find((c) => nomeCliente(c).toLowerCase() === nome.toLowerCase()) || idParaNome(nome);
-  const anterior = modelos[id];
-  const novo = {
-    nome, arquivo, importadoEm: new Date().toISOString(), base64: paraBase64(buffer), perfil, ajustes,
-    funcionario: valorCelula(pl, perfil.funcionario?.ref).split("/")[0].trim(),
-    clienteFinal: valorCelula(pl, perfil.clienteFinal?.ref), local: valorCelula(pl, perfil.local?.ref),
-    listas: anterior?.listas || {}, zerarVazios: zerar,
-  };
-  try { guardarModelo(id, novo); } catch {
-    return mostrarErro("Não foi possível salvar o modelo", "O armazenamento do aparelho está cheio ou bloqueado. Libere espaço e tente novamente.");
-  }
-  importacao = null;
-  ui.cliente = id;
-  dados.config.cliente = id;
-  salvar();
-  pedirPersistencia();
-  fecharDialogo();
-  avisar(`Planilha ${nome} configurada`);
-  definirForm(formNovo());
-  render();
-}
-
-function removerModelo(id) {
-  const qtd = Object.values(dados.registros).filter((r) => r.cliente === id).length;
-  if (!confirm(`Remover a planilha ${nomeCliente(id)} deste aparelho?${qtd ? ` Os ${qtd} pontos dela continuam salvos e voltam a aparecer se você importar a planilha de novo.` : ""}`)) return;
-  try { apagarModelo(id); } catch { return mostrarErro("Planilha não removida", "Confira a permissão de armazenamento do aparelho."); }
-  delete modelos[id];
-  if (ui.cliente === id) {
-    ui.cliente = clienteInicial();
-    dados.config.cliente = ui.cliente;
-    if (!salvar({ alterou: false })) registrarMudancas(dados, modelos);
-  } else registrarMudancas(dados, modelos);
-  definirForm(formNovo());
-  avisar("Planilha removida");
-  render();
-  pedirPlanilhaSeFaltar({ sempre: true });
-}
-
-function avisoConferencia(resultados) {
-  const avisos = [];
-  if (resultados.some(r => !r.perfil.total)) avisos.push("Total mensal não localizado no modelo. Confira o arquivo antes de enviar.");
-  if (resultados.some(r => r.naoCalculadas)) avisos.push("Há fórmulas adicionais que precisam de recálculo no Excel.");
-  return avisos.length ? `<p class="dica">${avisos.join(" ")}</p>` : "";
-}
-
-async function criarCanvas(fonte) {
-  // Garante a fonte do app carregada antes de desenhar (funciona offline: a fonte vem do próprio app).
-  try { await Promise.all([400, 600, 700].map((p) => document.fonts.load(fonte(p, 28)))); } catch { /* usa a fonte do sistema */ }
-  return document.createElement("canvas");
-}
-
-function opcoesExportacao(cliente) {
-  return {
-    JSZip: window.JSZip, criarCanvas, modelo: modelos[cliente], registros: dados.registros, cliente,
-    nomeCliente: nomeCliente(cliente), numeroPares: nPares(cliente), variosClientes: variosClientes(),
-    agora: () => new Date(),
-  };
-}
-
-async function gerar() {
-  const { ano, mes } = ui;
-  const info = modelos[ui.cliente];
-  if (!info?.perfil) {
-    return abrirDialogo(`<div class="folha">
-        <h2>Escolha o modelo da planilha</h2>
-        <p class="sub-folha">Selecione no app Arquivos uma planilha de horas de qualquer mês, do cliente ${esc(nomeCliente(ui.cliente))}. O app analisa a planilha, mostra o que entendeu e ela fica guardada neste aparelho.</p>
-        <div class="pilha">
-          <button class="primario" data-acao="modelo" data-id="${esc(ui.cliente)}">Escolher planilha modelo</button>
-          <button class="secundario" data-acao="fechar">Agora não</button>
-        </div>
-      </div>`);
-  }
-  const botao = $('[data-acao="gerar"]');
-  botao.disabled = true;
-  botao.textContent = "Gerando…";
-  try {
-    // O comprovante já fica pronto aqui: o iPhone só compartilha arquivos prontos no toque do botão.
-    const r = await exportarMes({ ...opcoesExportacao(ui.cliente), ano, mes });
-    const { arquivo, comprovante } = r;
-    abrirDialogo(`<div class="folha">
-        <div class="icone-resultado ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
-        <h2>Planilha gerada</h2>
-        ${avisoConferencia([r])}
-        <p class="sub-folha">${esc(arquivo.name)}<br>+ comprovante com os ${r.diasRegistrados} dias registrados</p>
-        <div class="estatisticas" style="margin-bottom:20px">
-          <div><span class="rotulo">Dias</span><span class="estat">${r.dias}</span></div>
-          <div><span class="rotulo">Horas</span><span class="estat">${fmtHM(Math.round(r.totalHoras * 60))}</span></div>
-            </div>
-        <div class="pilha">
-          <button class="primario" data-acao="compartilhar-ambos">Salvar planilha + comprovante</button>
-          <button class="secundario" data-acao="compartilhar">Só a planilha</button>
-          <button class="link mudo" style="width:100%;min-height:44px" data-acao="fechar">Fechar</button>
-        </div>
-      </div>`);
-    $('[data-acao="compartilhar-ambos"]').addEventListener("click", () => entregarArquivos([arquivo, comprovante]));
-    $('[data-acao="compartilhar"]').addEventListener("click", () => entregarArquivos([arquivo]));
-  } catch (e) {
-    mostrarErro("Não foi possível gerar a planilha", mensagemDe(e));
-  } finally {
-    botao.disabled = false;
-    botao.textContent = ROTULO_GERAR;
-  }
-}
-
-// ---------- Gerar por período (conferência) ----------
-// Opcional: a geração normal continua sendo a do mês. Gera só os dias escolhidos (até 31),
-// de um cliente só; se o período cruza meses, sai uma planilha para cada mês.
-const listaNomes = (nomes) => (nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : nomes[0]);
-
-function abrirPeriodo() {
-  const { ano, mes } = ui;
-  const inicioMes = `${ano}-${pad(mes)}-01`;
-  const fimMes = `${ano}-${pad(mes)}-${pad(new Date(ano, mes, 0).getDate())}`;
-  const hojeChave = chaveData(new Date());
-  abrirDialogo(`<div class="folha">
-      <h2>Gerar por período</h2>
-      <p class="sub-folha">Para conferência: a planilha sai só com os dias escolhidos (até 31) e os outros ficam em branco. A geração do mês continua igual.</p>
-      <div class="linha"><span class="lbl cresce">De</span><input type="date" id="p-de" class="campo-data" value="${inicioMes}" aria-label="Data inicial"></div>
-      <div class="linha" style="margin-bottom:18px"><span class="lbl cresce">Até</span><input type="date" id="p-ate" class="campo-data" value="${hojeChave >= inicioMes && hojeChave <= fimMes ? hojeChave : fimMes}" aria-label="Data final"></div>
-      <div class="pilha">
-        <button class="primario" data-acao="gerar-periodo">Gerar planilha do período</button>
-        <button class="secundario" data-acao="fechar">Cancelar</button>
-      </div>
-    </div>`);
-}
-
-async function gerarPorPeriodo() {
-  const de = $("#p-de").value, ate = $("#p-ate").value;
-  if (!de || !ate) return mostrarErro("Período incompleto", "Informe a data inicial e a data final.");
-  if (de > ate) return mostrarErro("Período inválido", "A data inicial precisa ser igual ou anterior à data final.");
-  const dias = Math.round((dataDe(ate) - dataDe(de)) / 86400000) + 1;
-  if (dias > 31) return mostrarErro("Período longo demais", `O período tem ${dias} dias. Escolha no máximo 31 dias, como em uma planilha mensal.`);
-  const lista = registrosDoPeriodo(dados.registros, de, ate);
-  if (!lista.length) return mostrarErro("Nada para gerar", `Não há pontos entre ${dataBR(de)} e ${dataBR(ate)}.`);
-  // Cada cliente tem uma planilha diferente: um período com pontos de mais de um cliente não é gerado.
-  const clientes = clientesConhecidos().filter((c) => lista.some((r) => r.cliente === c));
-  if (clientes.length > 1)
-    return mostrarErro("Mais de um cliente no período", `Entre ${dataBR(de)} e ${dataBR(ate)} há pontos da ${listaNomes(clientes.map((c) => nomeCliente(c)))}. Como cada planilha é diferente, gere cada cliente separadamente: escolha um período que tenha pontos de um cliente só.`);
-  const cliente = clientes[0];
-  const info = modelos[cliente];
-  if (!info?.perfil) return mostrarErro("Modelo não escolhido", `Os pontos do período são da ${nomeCliente(cliente)}, mas o modelo da planilha dela ainda não foi escolhido. Escolha em Ajustes → Planilhas dos clientes.`);
-  if (ui.cliente !== cliente) { ui.cliente = cliente; dados.config.cliente = cliente; salvar({ alterou: false }); }
-
-  const botao = $('[data-acao="gerar-periodo"]');
-  botao.disabled = true;
-  botao.textContent = "Gerando…";
-  try {
-    const { arquivos, comprovante, conferencias, horas, diasLancados } =
-      await exportarPeriodo({ ...opcoesExportacao(cliente), de, ate });
-    render();
-    const varias = arquivos.length > 1;
-    abrirDialogo(`<div class="folha">
-        <div class="icone-resultado ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
-        <h2>${varias ? "Planilhas do período geradas" : "Planilha do período gerada"}</h2>
-        ${avisoConferencia(conferencias)}
-        <p class="sub-folha">${esc(nomeCliente(cliente))} · ${dataBR(de)} a ${dataBR(ate)}<br>${arquivos.map((a) => esc(a.name)).join("<br>")}<br>+ comprovante do período</p>
-        <div class="estatisticas" style="margin-bottom:20px">
-          <div><span class="rotulo">Dias</span><span class="estat">${diasLancados}</span></div>
-          <div><span class="rotulo">Horas</span><span class="estat">${fmtHM(Math.round(horas * 60))}</span></div>
-            </div>
-        <div class="pilha">
-          <button class="primario" data-acao="compartilhar-ambos">Salvar ${varias ? "planilhas" : "planilha"} + comprovante</button>
-          <button class="secundario" data-acao="compartilhar">${varias ? "Só as planilhas" : "Só a planilha"}</button>
-          <button class="link mudo" style="width:100%;min-height:44px" data-acao="fechar">Fechar</button>
-        </div>
-      </div>`);
-    $('[data-acao="compartilhar-ambos"]').addEventListener("click", () => entregarArquivos([...arquivos, comprovante]));
-    $('[data-acao="compartilhar"]').addEventListener("click", () => entregarArquivos(arquivos));
-  } catch (e) {
-    mostrarErro("Não foi possível gerar a planilha do período", mensagemDe(e));
-  } finally {
-    if (botao.isConnected) { botao.disabled = false; botao.textContent = "Gerar planilha do período"; }
-  }
-}
-
-// ---------- Comprovante do mês ----------
-async function gerarSoComprovante() {
-  const { ano, mes } = ui;
-  const botao = $('[data-acao="comprovante"]');
-  botao.textContent = "Gerando…";
-  try {
-    const arquivo = await criarComprovante({ ...opcoesExportacao(ui.cliente), ano, mes });
-    const url = URL.createObjectURL(arquivo);
-    abrirDialogo(`<div class="folha">
-        <h2>Comprovante de ${MESES[mes - 1].toLowerCase()}</h2>
-        <p class="sub-folha">${esc(arquivo.name)}</p>
-        <div style="max-height:46dvh;overflow-y:auto;border:1px solid var(--borda);border-radius:12px;margin-bottom:18px">
-          <img src="${url}" alt="Prévia do comprovante" style="display:block;width:100%">
-        </div>
-        <div class="pilha">
-          <button class="primario" data-acao="compartilhar">Salvar ou compartilhar</button>
-          <button class="secundario" data-acao="fechar">Fechar</button>
-        </div>
-      </div>`);
-    $('[data-acao="compartilhar"]').addEventListener("click", () => entregarArquivos([arquivo]));
-    $("#dialogo").addEventListener("close", () => URL.revokeObjectURL(url), { once: true });
-  } catch (e) {
-    mostrarErro("Não foi possível gerar o comprovante", mensagemDe(e));
-  } finally {
-    botao.textContent = "Gerar imagem";
-  }
-}
-
-// Modelos sem leitura (antigos) ou lidos por um detector mais velho: o app analisa o arquivo guardado de novo
-// (alguns instantes) e reaplica as correções de coluna do usuário. Assim toda melhoria vale para as planilhas já importadas.
-async function prepararModelos() {
-  let mudou = false;
-  for (const id of clientesComModelo()) {
-    const m = modelos[id];
-    if (m.perfil && m.perfil.versao === VERSAO_ADAPTADOR) continue;
-    try {
-      m.perfil = aplicarAjustes(analisar(await lerPlanilha(window.JSZip, deBase64(m.base64))), m.ajustes);
-      m.nome = m.nome || NOMES_ANTIGOS[id] || id.toUpperCase();
-      if (m.zerarVazios === undefined) m.zerarVazios = id === "ngc";
-      m.listas = m.listas || migrarListas(id, m.perfil, dados.config);
-      guardarModelo(id, m);
-      mudou = true;
-    } catch { /* sem perfil, a tela usa início, fim e pausa; a planilha pede um modelo novo ao gerar */ }
-  }
-  return mudou;
 }
 
 // ---------- Aviso de privacidade (LGPD) ----------
@@ -982,7 +632,7 @@ document.addEventListener("click", (e) => {
     privacidade: abrirPrivacidade,
     "desconectar-painel": desconectarPainel,
     "enviar-painel": enviarAgora,
-    "i-zerar": () => { const v = alvo.getAttribute("aria-checked") !== "true"; alvo.setAttribute("aria-checked", String(v)); if (importacao) importacao.zerar = v; },
+    "i-zerar": () => alternarZerar(alvo),
     "zerar-vazios": () => { const m = modelos[ui.cliente]; if (!m) return; m.zerarVazios = !m.zerarVazios; try { guardarModelo(ui.cliente, m); } catch { /* segue */ } render(); },
     modelo: () => { fecharDialogo(); escolherModelo(alvo.dataset.id || null); }, backup: () => { if (usaPasta() && !dados.config.pastaBackup) guiaBackup(); else fazerBackup(); }, "backup-guia": () => fazerBackup(), "backup-trocar-pasta": () => fazerBackup({ trocarPasta: true }), restaurar: () => { fecharDialogo(); restaurarBackup(); }, fechar: fecharDialogo,
     "backup-ativar": () => definirLembreteBackup(true),
