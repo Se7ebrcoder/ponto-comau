@@ -37,15 +37,13 @@ function cortar(ctx, t, larguraMax) {
  * periodos: [manhã, tarde, noite] ("08:00–12:00" ou "—") no lugar de faixa, pausa e opcao.
  * Retorna um Blob PNG.
  */
-export async function desenharComprovante(dados) {
-  // Garante a fonte do app carregada antes de desenhar (funciona offline: a fonte vem do próprio app).
-  try { await Promise.all([400, 600, 700].map((p) => document.fonts.load(fonte(p, 28)))); } catch { /* usa a fonte do sistema */ }
+export async function desenharComprovante(dados, criarCanvas) {
+  const canvas = await criarCanvas(fonte);
 
   const alturaLinhas = dados.linhas.reduce((s, l) => s + ALTURA_LINHA + (l.obs ? ALTURA_OBS : 0), 0);
   const desce = dados.subtitulo ? 44 : 0; // espaço para a linha do cliente
   const topoTabela = 470 + desce;
   const altura = topoTabela + 64 + alturaLinhas + 150;
-  const canvas = document.createElement("canvas");
   canvas.width = L;
   canvas.height = altura;
   const ctx = canvas.getContext("2d");

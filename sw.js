@@ -7,7 +7,7 @@ const ARQUIVOS = [
   "./", "index.html", "manifest.webmanifest", "estilos/base.css", "estilos/gastos.css", "src/app.js",
   "src/nucleo/arquivos.js", "src/nucleo/datas.js", "src/nucleo/horas.js", "src/nucleo/registros.js",
   "src/planilha/adaptador.js", "src/planilha/formulas.js", "src/planilha/geracao.js",
-  "src/planilha/exportacao.js", "src/planilha/comprovante.js",
+  "src/planilha/listas.js", "src/planilha/exportacao.js", "src/planilha/comprovante.js",
   "src/dados/backup.js", "src/dados/gastos.js", "src/nuvem/sincronizacao.js", "src/nuvem/gastos.js",
   "src/relatorios/gastos-pdf.js", "src/telas/gastos.js",
   "vendor/jszip.min.js", "fonts/manrope-latin-wght-normal.woff2",

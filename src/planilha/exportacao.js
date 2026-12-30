@@ -1,54 +1,15 @@
 // Geração no navegador. O modelo tem o formato usado na importação do app.
 // registros pode ser o mapa salvo ou um array. O mês vai de 1 a 12 e as datas são AAAA-MM-DD.
 import { MIME_XLSM, MIME_XLSX, deBase64 } from "../nucleo/arquivos.js";
-import { MESES, SEMANA, pad, semAcento, dataDe, dataBR } from "../nucleo/datas.js";
+import { MESES, SEMANA, pad, dataDe, dataBR } from "../nucleo/datas.js";
 import { pausaDe, soValidos, minutosTrabalhados, fmtHM, viraDia, periodosDoPonto } from "../nucleo/horas.js";
 import { doCliente, registrosDoMes, registrosDoPeriodo } from "../nucleo/registros.js";
-import { conferirColunas } from "./adaptador.js";
+import { aplicarAjustes, listasParaGerar, listasDe, padraoLista, rotuloPar, rotuloOpcao, valorLista } from "./listas.js";
 import { gerarComPerfil, nomeGerado, ErroGeracao } from "./geracao.js";
 import { desenharComprovante } from "./comprovante.js";
 
 // A planilha gerada sai no formato do modelo: .xlsm (com macros) ou .xlsx.
 const mimeDe = (r) => (r.extensao === "xlsm" ? MIME_XLSM : MIME_XLSX);
-
-// ---------- Perfil e listas ----------
-// Colunas escolhidas pelo usuário na confirmação, por cima do que o detector achou.
-export function aplicarAjustes(original, ajustes = {}) {
-  const perfil = structuredClone(original);
-  if (ajustes.pares?.length === perfil.pares.length) ajustes.pares.forEach((a, i) => { Object.assign(perfil.pares[i], a); });
-  if ("pausa" in ajustes && perfil.pares.length === 1) perfil.pausa = ajustes.pausa;
-  if ("observacao" in ajustes) perfil.observacao = ajustes.observacao;
-  conferirColunas(perfil);
-  return perfil;
-}
-
-export const rotuloPar = (i, modelo) => modelo?.perfil?.pares?.[i]?.rotulo || `${i + 1}º horário`;
-// Listas do ponto (centro de custo, commessa, canteiro...): as que têm opções ou lugar na planilha para itens novos.
-export const listasDe = (modelo) => (modelo?.perfil?.listas || []).filter((ls) => ls.opcoes?.length || ls.origem);
-export const confLista = (ls, modelo) => modelo?.listas?.[ls.col] || {};
-export function opcoesLista(ls, modelo) {
-  const todas = [...ls.opcoes.map((c) => ({ codigo: c, linha: ls.descricoes?.[c] || "" })), ...(confLista(ls, modelo).extras || [])];
-  return todas.filter((x, i) => todas.findIndex((y) => y.codigo === x.codigo) === i);
-}
-export function rotuloOpcao(ls, codigo, modelo) {
-  const o = opcoesLista(ls, modelo).find((x) => x.codigo === String(codigo));
-  return o?.linha ? `${o.codigo} – ${o.linha}` : String(codigo).trim();
-}
-export const padraoLista = (ls, modelo) => confLista(ls, modelo).padrao ?? ls.maisUsado ?? "";
-// Valor de uma lista num ponto: o escolhido; nos pontos antigos, o centro de custo ou a commessa.
-export function valorLista(r, ls) {
-  if (r.listas && ls.col in r.listas) return r.listas[ls.col];
-  const rot = semAcento(ls.rotulo);
-  if (/commessa|comessa/.test(rot) && r.commessa !== undefined) return String(r.commessa);
-  if (/centro|projeto/.test(rot) && r.centro) return r.centro;
-  return undefined;
-}
-
-function listasParaGerar(modelo, perfil) {
-  return Object.fromEntries(perfil.listas.map((ls) => [ls.col, {
-    padrao: padraoLista(ls, modelo), extras: confLista(ls, modelo).extras || [],
-  }]));
-}
 
 // ---------- Planilhas ----------
 function nomeConferencia(nome, ano, mes, { de, ate }) {
@@ -70,7 +31,7 @@ async function planilha({ JSZip, modelo }, registros, ano, mes, periodo) {
 
 // Opções comuns: modelo, registros, cliente (id), variosClientes e agora (função que devolve Date).
 // nomeCliente e numeroPares permitem gerar a imagem mesmo sem um modelo atualizado.
-// Para gerar planilhas, passe também JSZip.
+// Para a imagem, passe criarCanvas. Para gerar planilhas, passe também JSZip.
 export async function exportarMes(opcoes) {
   const { registros, cliente, ano, mes } = opcoes;
   const lista = registrosDoMes(registros, cliente, ano, mes);
@@ -134,7 +95,7 @@ async function montarComprovante(opcoes, lista, tituloBase, sufixo) {
         horas: fmtHM(minutosTrabalhados(r)), obs: r.obs || "", semFim: false,
       };
     }),
-  }) : await desenharComprovante({
+  }, opcoes.criarCanvas) : await desenharComprovante({
     funcionario,
     titulo: `${tituloBase}${variosClientes ? ` · ${nome}` : ""}`,
     coluna: lista1 ? lista1.rotulo.toUpperCase().slice(0, 18) : "",
@@ -149,7 +110,7 @@ async function montarComprovante(opcoes, lista, tituloBase, sufixo) {
         opcao: v ? rotuloOpcao(lista1, v, modelo) : "—",
       };
     }),
-  });
+  }, opcoes.criarCanvas);
   const primeiro = funcionario.trim().split(/\s+/)[0];
   const partes = ["Comprovante_Horas", primeiro, (variosClientes || n > 1) && nome.replace(/\s+/g, "-"), sufixo].filter(Boolean);
   return new File([imagem], `${partes.join("_")}.png`, { type: "image/png" });

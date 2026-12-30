@@ -158,13 +158,13 @@ function montarPdf(paginas, fotos) {
 }
 
 
-export async function relatorio(lista, mes, titulo, nome) {
+export async function relatorio(lista, mes, titulo, nome, JSZip) {
   const base = "gastos-" + mes;
   const pdf = await gerarPdf(lista, titulo, nome);
   if (!lista.some(g => g.files.some(f => !f.w)))
     return new File([pdf], base + ".pdf", { type: pdf.type });
 
-  const zip = new window.JSZip();
+  const zip = new JSZip();
   zip.file(base + ".pdf", pdf);
   for (const [i, g] of lista.entries()) {
     const item = semAcento(g.desc).toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);

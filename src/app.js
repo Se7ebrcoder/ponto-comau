@@ -11,11 +11,11 @@ import {
 import { registrosDoMes, registrosDoPeriodo } from "./nucleo/registros.js";
 import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./planilha/adaptador.js";
 import { ErroGeracao } from "./planilha/geracao.js";
+import { exportarMes, exportarPeriodo, criarComprovante } from "./planilha/exportacao.js";
 import {
-  exportarMes, exportarPeriodo, criarComprovante,
   aplicarAjustes, valorLista, confLista, rotuloPar as rotuloDoPar, listasDe as listasDoModelo,
   opcoesLista as opcoesDoModelo, rotuloOpcao as rotuloDaOpcao, padraoLista as padraoDoModelo,
-} from "./planilha/exportacao.js";
+} from "./planilha/listas.js";
 
 const CHAVE = "ponto-comau.v1";
 const CHAVE_MODELO = "ponto-comau.modelo";
@@ -966,9 +966,15 @@ function avisoConferencia(resultados) {
   return avisos.length ? `<p class="dica">${avisos.join(" ")}</p>` : "";
 }
 
+async function criarCanvas(fonte) {
+  // Garante a fonte do app carregada antes de desenhar (funciona offline: a fonte vem do próprio app).
+  try { await Promise.all([400, 600, 700].map((p) => document.fonts.load(fonte(p, 28)))); } catch { /* usa a fonte do sistema */ }
+  return document.createElement("canvas");
+}
+
 function opcoesExportacao(cliente) {
   return {
-    JSZip: window.JSZip, modelo: modelos[cliente], registros: dados.registros, cliente,
+    JSZip: window.JSZip, criarCanvas, modelo: modelos[cliente], registros: dados.registros, cliente,
     nomeCliente: nomeCliente(cliente), numeroPares: nPares(cliente), variosClientes: variosClientes(),
     agora: () => new Date(),
   };

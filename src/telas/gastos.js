@@ -261,7 +261,7 @@ export function exportarGastos(ui, { $, esc, abrirDialogo, fecharDialogo, avisar
     botao.disabled = true;
     botao.textContent = "Gerando…";
     try {
-      const arquivo = await relatorio(lista, mes, titulo, $("#autor-gastos").value.trim());
+      const arquivo = await relatorio(lista, mes, titulo, $("#autor-gastos").value.trim(), window.JSZip);
       if (!botao.isConnected || !$("#dialogo").open) return;
       const compartilhar = navigator.canShare?.({ files: [arquivo] });
       abrirDialogo(`<div class="folha">
