@@ -1,38 +1,37 @@
 import {
-  carregar, carregarModelos, gravarModelo, NOMES_ANTIGOS, nPares as nParesDoModelo,
-  modoPares as modoParesDoModelo, temColunaPausa as temColunaPausaDoModelo, guardarDados, chaveRegistro,
-  CHAVE_BOAS_VINDAS, apagarModelo, migrarListas, normalizarRegistros, PADRAO, chaveModelo, CHAVE,
-  CHAVE_ATUALIZANDO,
+  chaveRegistro, CHAVE_BOAS_VINDAS, NOMES_ANTIGOS, apagarModelo, migrarListas, normalizarRegistros, PADRAO,
+  chaveModelo, CHAVE, CHAVE_ATUALIZANDO,
 } from "./dados/armazenamento.js";
 import { gerarBackup, MAX_BACKUP, ErroBackup, validarBackup, mesclarGastos, gravarRestauracao } from "./dados/backup.js";
 import { gastosVisiveis, travado, lerGastos, CHAVE_GASTOS } from "./dados/gastos.js";
+import {
+  definirForm, formNovo, render, form, dados, ui, formDe, clientesConhecidos, rotuloPar, temColunaPausa,
+  gravarRegistro, excluirRegistro, nPares, clientesComModelo, modoPares, listasDe, campoLista, NOVO_ITEM,
+  nomeCliente, salvar, navegar, padraoLista, rotuloOpcao, pedirPersistencia, modelos, guardarModelo,
+  clienteInicial, variosClientes, ROTULO_GERAR, opcoesLista, validarPeriodos, restaurarDados, carregarEstado,
+  registrarTelas, trocarCliente,
+} from "./estado.js";
 import { MIME_XLSM, MIME_XLSX, paraBase64, deBase64 } from "./nucleo/arquivos.js";
 import {
   chaveData, dataExtensa, horaAgora, curta, dataDe, SEMANA, MESES, pad, semAcento, dataBR, horaOk,
 } from "./nucleo/datas.js";
 import {
-  periodosVazios, periodosDoPonto, paresDoPonto, pausaMinutos, fmtHM, minutosTrabalhados, minutosDe,
-  resumoPeriodos, temHorarioDigitado, viraDia, validarPeriodos as validarPares, validarTurno, pontoSobreposto,
-  textoPeriodos,
+  paresDoPonto, pausaMinutos, fmtHM, minutosTrabalhados, minutosDe, resumoPeriodos, temHorarioDigitado,
+  periodosDoPonto, viraDia, textoPeriodos, validarTurno,
 } from "./nucleo/horas.js";
 import { registrosDoMes, registrosDoPeriodo } from "./nucleo/registros.js";
 import { sincronizarGastos, pendenciasGastos } from "./nuvem/gastos.js";
 import { registrarMudancas, estadoPainel, conectar, desconectar, enviarFila, aoMudarPainel } from "./nuvem/sincronizacao.js";
 import { conferirTamanho, lerPlanilha, analisar, VERSAO_ADAPTADOR } from "./planilha/adaptador.js";
 import { exportarMes, exportarPeriodo, criarComprovante } from "./planilha/exportacao.js";
+import { valorLista, aplicarAjustes, confLista } from "./planilha/listas.js";
+import { formularioGasto, telaGastos, acoesGastos, exportarGastos } from "./telas/gastos.js";
+import { avisar, abrirDialogo, mostrarInfo, mostrarErro, mensagemDe, fecharDialogo } from "./ui/dialogos.js";
 import {
-  rotuloPar as rotuloDoPar, listasDe as listasDoModelo, opcoesLista as opcoesDoModelo,
-  rotuloOpcao as rotuloDaOpcao, padraoLista as padraoDoModelo, valorLista, aplicarAjustes, confLista,
-} from "./planilha/listas.js";
-import { telaGastos, acoesGastos, formularioGasto, exportarGastos } from "./telas/gastos.js";
-import { mostrarErro, avisar, abrirDialogo, mostrarInfo, mensagemDe, fecharDialogo } from "./ui/dialogos.js";
-import {
-  esc, $, cap, navegacaoMes, campoHora, escolherArquivo, entregarArquivos, baixarArquivos, mascaraHora,
+  campoHora, esc, cap, $, navegacaoMes, escolherArquivo, entregarArquivos, baixarArquivos, mascaraHora,
   completarHora,
 } from "./ui/dom.js";
 import { temaEscolhido, escolherTema, temaEfetivo, aplicarTema } from "./ui/tema.js";
-
-const ROTULO_GERAR = "Gerar planilha de horas";
 
 // ---------- Backup ----------
 const ARQUIVO_BACKUP = "backup-pontos.json";
@@ -43,113 +42,15 @@ const ADIAMENTO_BACKUP = 6 * 60 * 60 * 1000; // "Depois": o lembrete volta em 6 
 const ehAndroid = /Android/i.test(navigator.userAgent);
 const temPastaNoAparelho = ehAndroid && !!window.showDirectoryPicker;
 
-let dados = carregar();
-// { [cliente]: { nome, arquivo, importadoEm, funcionario, base64, perfil, listas, zerarVazios } }
-let modelos = carregarModelos();
-
-/** Guarda o modelo de um cliente (lança erro se o armazenamento estiver cheio). */
-function guardarModelo(id, m) {
-  gravarModelo(id, m);
-  modelos[id] = m;
-  registrarMudancas(dados, modelos);
-}
-
-const ORDEM_ANTIGA = ["comau", "gme", "ngc"];
-const clientesComModelo = () => Object.keys(modelos).filter((c) => modelos[c]).sort((a, b) =>
-  ((ORDEM_ANTIGA.indexOf(a) + 1) || 99) - ((ORDEM_ANTIGA.indexOf(b) + 1) || 99) || String(modelos[a].importadoEm).localeCompare(String(modelos[b].importadoEm)));
-// Clientes com modelo ou com pontos salvos (um ponto pode ser de um cliente cujo modelo saiu do aparelho).
-const clientesConhecidos = () => [...new Set([...clientesComModelo(), ...Object.values(dados.registros).map((r) => r.cliente)])];
-const variosClientes = () => clientesComModelo().length > 1;
-const nomeCliente = (id) => modelos[id]?.nome || NOMES_ANTIGOS[id] || String(id || "").toUpperCase();
-function clienteInicial() {
-  const salvo = dados.config.cliente;
-  if (salvo && modelos[salvo]) return salvo;
-  return clientesComModelo()[0] || "comau";
-}
-
-const nPares = (id = ui.cliente) => nParesDoModelo(modelos, id);
-const modoPares = (id = ui.cliente) => modoParesDoModelo(modelos, id);
-const temColunaPausa = (id = ui.cliente) => temColunaPausaDoModelo(modelos, id);
-const rotuloPar = (i) => rotuloDoPar(i, modelos[ui.cliente]);
-const listasDe = () => listasDoModelo(modelos[ui.cliente]);
-const opcoesLista = (ls) => opcoesDoModelo(ls, modelos[ui.cliente]);
-const rotuloOpcao = (ls, codigo) => rotuloDaOpcao(ls, codigo, modelos[ui.cliente]);
-const padraoLista = (ls) => padraoDoModelo(ls, modelos[ui.cliente]);
-
-const NOVO_ITEM = "__novo__";
-const opcaoHtml = (valor, rotulo, atual) => `<option value="${esc(valor)}" ${valor === atual ? "selected" : ""}>${esc(rotulo)}</option>`;
-function campoLista(ls, id, atual, rotulo) {
-  const lista = opcoesLista(ls);
-  const valor = String(atual ?? "");
-  const conhecida = !valor || lista.some((c) => c.codigo === valor);
-  return `<select id="${id}" class="opcao" data-col="${ls.col}" data-atual="${esc(valor)}" aria-label="${esc(rotulo)}">
-      ${opcaoHtml("", "—", valor)}
-      ${lista.map((c) => opcaoHtml(c.codigo, rotuloOpcao(ls, c.codigo), valor)).join("")}
-      ${conhecida ? "" : opcaoHtml(valor, valor, valor)}
-      ${opcaoHtml(NOVO_ITEM, `+ Adicionar ${ls.rotulo.toLowerCase()}…`, "")}
-    </select>`;
-}
-
-// alterou: false quando o que mudou não precisa de um novo backup (ex.: a data do próprio backup).
-function salvar({ alterou = true, registros = dados.registros } = {}) {
-  const proximo = { registros, config: { ...dados.config } };
-  if (alterou) proximo.config.alteradoEm = new Date().toISOString();
-  try {
-    guardarDados(proximo);
-  } catch {
-    mostrarErro("Não foi possível salvar", "O armazenamento do aparelho está cheio ou bloqueado. Libere espaço e tente novamente.");
-    return false;
-  }
-  dados = proximo;
-  registrarMudancas(dados, modelos);
-  return true;
-}
-
-async function pedirPersistencia() {
-  try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch { /* opcional */ }
-}
-
-// ---------- Estado da interface ----------
-const hoje = new Date();
-const ui = { aba: "inicio", ano: hoje.getFullYear(), mes: hoje.getMonth() + 1, cliente: clienteInicial() };
-
-// `original` é a data do registro em edição (ou null se novo).
-let form;
-const listasPadrao = () => Object.fromEntries(listasDe().map((ls) => [ls.col, padraoLista(ls)]));
-const formNovo = (data = chaveData(new Date())) => ({
-  data, inicio: "", fim: "", jantar: !modoPares() && temColunaPausa() && dados.config.jantarPadrao, almocoSaida: "", almocoVolta: "",
-  // Vários pares: campos De/Até; um par: início, fim e pausa.
-  periodos: modoPares() ? periodosVazios(nPares()) : undefined,
-  listas: listasPadrao(), obs: "", original: null, alterado: false,
-});
-const formDe = (r) => ({
-  data: r.data, inicio: r.inicio || "", fim: r.fim || "", jantar: !!r.jantar, almocoSaida: r.almocoSaida || "", almocoVolta: r.almocoVolta || "",
-  periodos: modoPares() ? periodosDoPonto(r, nPares()) : undefined,
-  listas: Object.fromEntries(listasDe().map((ls) => [ls.col, valorLista(r, ls) ?? padraoLista(ls)])),
-  obs: r.obs || "", original: r.data, alterado: false,
-});
-function navegar(aba, { manterForm = false, outrosClientes = true } = {}) {
-  ui.aba = aba;
-  document.querySelectorAll(".abas button").forEach((b) =>
-    b.dataset.aba === aba ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
-  if (aba === "registrar" && !manterForm) {
-    // Já estava com o ponto de hoje aberto (ex.: voltou para o app): recarrega sem repetir o aviso.
-    const jaAberto = form?.doCalendario && form.original === chaveData(new Date());
-    abrirHoje({ avisarAbertura: !jaAberto, outrosClientes });
-  } else render();
-  $("#conteudo").scrollTop = 0;
-  if (aba === "gastos") enviarGastos();
-}
-
 // Tela Registrar no dia de hoje: se hoje já tem ponto salvo, ele abre preenchido para editar.
 // Com outrosClientes, um ponto de hoje só de outro cliente troca para o layout dele (com aviso).
 function abrirHoje({ avisarAbertura = false, outrosClientes = false } = {}) {
-  form = formNovo();
+  definirForm(formNovo());
   render();
   const hoje = form.data;
   const meu = dados.registros[chaveRegistro(hoje, ui.cliente)];
   if (meu) {
-    form = { ...formDe(meu), doCalendario: true };
+    definirForm({ ...formDe(meu), doCalendario: true });
     render();
     if (avisarAbertura) avisar(meu.fim || meu.periodos ? "Ponto de hoje aberto para editar" : `Ponto de hoje em aberto: início às ${meu.inicio}`);
     return;
@@ -157,51 +58,9 @@ function abrirHoje({ avisarAbertura = false, outrosClientes = false } = {}) {
   if (outrosClientes && clientesConhecidos().some((c) => c !== ui.cliente && dados.registros[chaveRegistro(hoje, c)])) escolherData(hoje);
 }
 
-function render() {
-  clearTimeout(timerRelogio);
-  const telas = {
-    inicio: ["Início", "", telaInicio, ""],
-    registrar: ["Registrar", cap(dataExtensa(new Date())), telaRegistrar,
-      '<button class="link mudo" data-acao="limpar">Limpar</button><button class="primario" data-acao="salvar">Salvar</button>'],
-    registros: ["Registros", "Horas do mês", telaRegistros, `<button class="primario" data-acao="gerar">${ROTULO_GERAR}</button>`],
-    ajustes: ["Ajustes", "Preferências do app", telaAjustes, ""],
-  };
-  if (ui.aba === "gastos") telas.gastos = ["Gastos", "Para reembolso",
-    () => telaGastos(ui, esc, navegacaoMes(ui)), acoesGastos(ui)];
-  if (ui.aba === "gasto") telas.gasto = [editorGasto.titulo, "Para reembolso", editorGasto.tela, editorGasto.acoes];
-  const [titulo, sub, tela, acoes] = telas[ui.aba];
-  $(".app").dataset.tela = ui.aba;
-  $("#cab-titulo").textContent = titulo;
-  $("#cab-sub").textContent = sub;
-  $("#conteudo").innerHTML = (["gasto", "gastos"].includes(ui.aba) ? "" : seletorCliente()) + tela();
-  $("#acoes").innerHTML = acoes;
-  if (ui.aba === "gasto") editorGasto.montar();
-  if (ui.aba === "inicio") atualizarRelogio();
-  if (ui.aba === "registrar") atualizarCalculo();
-  if (ui.aba === "registros") $('[data-acao="gerar"]').disabled = !registrosDoMes(dados.registros, ui.cliente, ui.ano, ui.mes).length;
-  atualizarFaixaBackup();
-}
-
-// Só aparece com mais de um modelo: pontos, totais, planilha e comprovante seguem o cliente escolhido.
-function seletorCliente() {
-  if (!variosClientes()) return "";
-  const opcao = (c) => `<button data-acao="cliente" data-valor="${esc(c)}" aria-pressed="${ui.cliente === c}">${esc(nomeCliente(c))}</button>`;
-  return `<div class="linha clientes">
-      <span class="lbl-forte">Cliente</span>
-      <div class="seg" role="group" aria-label="Cliente">${clientesComModelo().map(opcao).join("")}</div>
-    </div>`;
-}
-
-function trocarCliente(cliente) {
-  ui.cliente = cliente;
-  dados.config.cliente = cliente;
-  salvar();
-  if (ui.aba === "registrar") abrirHoje();
-  else render();
-}
-
 // ---------- Tela: Início ----------
 let timerRelogio;
+function pararRelogio() { clearTimeout(timerRelogio); }
 
 function pontoDeHoje(agora) {
   const data = chaveData(agora);
@@ -462,18 +321,6 @@ function atualizarCalculo() {
   $("#c-mais1").hidden = !viraDia(form);
 }
 
-const validarPeriodos = (periodos) => validarPares(periodos, rotuloPar);
-
-function validar(v) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v.data)) return "Informe a data.";
-  const erroHorarios = modoPares() ? validarPeriodos(v.periodos) : validarTurno(v);
-  if (erroHorarios) return erroHorarios;
-  if (dados.registros[chaveRegistro(v.data, ui.cliente)] && v.data !== v.original) return `Já existe um registro em ${curta(v.data)}. Para alterá-lo, escolha esse dia de novo no calendário ou toque nele em Registros.`;
-  const conflito = pontoSobreposto(v, dados.registros, ui.cliente);
-  if (conflito) return `Este horário se sobrepõe ao ponto da ${nomeCliente(conflito.cliente)} de ${curta(conflito.data)} (${conflito.inicio}–${conflito.fim}).`;
-  return "";
-}
-
 // Ao escolher um dia no calendário: se já há ponto salvo nele, abre para editar; se o ponto é de outro
 // cliente, avisa e troca para o layout desse cliente. Sem ponto, os campos ficam em branco para um ponto novo.
 function escolherData(data) {
@@ -485,7 +332,7 @@ function escolherData(data) {
   const digitou = !form.original && form.alterado && temHorarioDigitado(form);
   if (!cliente) {
     // Dia sem ponto: ponto novo. O que já foi digitado num ponto novo continua; um ponto aberto para edição sai.
-    if (form.original) { form = formNovo(data); render(); } else atualizarCalculo();
+    if (form.original) { definirForm(formNovo(data)); render(); } else atualizarCalculo();
     return;
   }
   if (digitou && !confirm(`O dia ${curta(data)} já tem ponto salvo${cliente !== ui.cliente ? ` da ${nomeCliente(cliente)}` : ""}. Abrir esse ponto para editar?\n\nOs horários que você digitou agora serão descartados.`)) {
@@ -495,7 +342,7 @@ function escolherData(data) {
   }
   const anterior = ui.cliente, trocou = cliente !== anterior;
   if (trocou) { ui.cliente = cliente; dados.config.cliente = cliente; salvar(); }
-  form = { ...formDe(doDia(cliente)), doCalendario: true };
+  definirForm({ ...formDe(doDia(cliente)), doCalendario: true });
   render();
   const tambem = clientesConhecidos().filter((c) => c !== cliente && doDia(c)).map((c) => nomeCliente(c));
   if (trocou) {
@@ -516,20 +363,6 @@ function escolherData(data) {
   }
 }
 
-function gravarRegistro(f) {
-  const erro = validar(f);
-  if (erro) return mostrarErro("Não foi possível salvar", erro);
-  const registros = { ...dados.registros };
-  if (f.original && f.original !== f.data) delete registros[chaveRegistro(f.original, ui.cliente)];
-  const { data, inicio, fim, jantar, almocoSaida, almocoVolta, obs, listas } = f;
-  const extra = modoPares() ? { periodos: f.periodos } : {};
-  const registro = { data, cliente: ui.cliente, inicio, fim, jantar, almocoSaida, almocoVolta, obs, listas, ...extra };
-  registros[chaveRegistro(data, ui.cliente)] = registro;
-  if (!salvar({ registros })) return;
-  pedirPersistencia();
-  return registro;
-}
-
 function salvarRegistro() {
   lerFormulario();
   const registro = gravarRegistro(form);
@@ -538,20 +371,7 @@ function salvarRegistro() {
   const editando = form.original && !form.doCalendario;
   avisar(fim ? `${curta(data)} salvo · ${fmtHM(minutosTrabalhados(registro))} h` : `Início salvo às ${inicio}`);
   // O ponto salvo fica em Registros; a tela volta para hoje (preenchida se hoje já tem ponto).
-  if (editando) { form = formNovo(); navegar("registros"); } else abrirHoje();
-}
-
-function excluirRegistro() {
-  const data = ui.aba === "inicio" ? $(".inicio").dataset.data : form.original;
-  if (ui.aba === "inicio" && data !== chaveData(new Date())) return render();
-  const cliente = variosClientes() ? ` de ${nomeCliente(ui.cliente)}` : "";
-  if (!data || !confirm(`Excluir o ponto${cliente} de ${curta(data)}?`)) return;
-  const registros = { ...dados.registros };
-  delete registros[chaveRegistro(data, ui.cliente)];
-  if (!salvar({ registros })) return;
-  avisar(`${curta(data)} excluído`);
-  form = formNovo();
-  render();
+  if (editando) { definirForm(formNovo()); navegar("registros"); } else abrirHoje();
 }
 
 // ---------- Tela: Registros ----------
@@ -755,7 +575,7 @@ function confirmarModelo() {
   pedirPersistencia();
   fecharDialogo();
   avisar(`Planilha ${nome} configurada`);
-  form = formNovo();
+  definirForm(formNovo());
   render();
 }
 
@@ -769,7 +589,7 @@ function removerModelo(id) {
     dados.config.cliente = ui.cliente;
     if (!salvar({ alterou: false })) registrarMudancas(dados, modelos);
   } else registrarMudancas(dados, modelos);
-  form = formNovo();
+  definirForm(formNovo());
   avisar("Planilha removida");
   render();
   pedirPlanilhaSeFaltar({ sempre: true });
@@ -1447,11 +1267,7 @@ async function restaurarBackup() {
     return mostrarErro("Restauração interrompida", e instanceof ErroBackup ? e.message :
       e instanceof SyntaxError ? "O arquivo não contém JSON válido." : "Confira o arquivo e a permissão de armazenamento do aparelho.");
   }
-  dados = proximo;
-  modelos = { ...modelos, ...novos };
-  registrarMudancas(dados, modelos);
-  ui.cliente = clienteInicial();
-  form = formNovo();
+  restaurarDados(proximo, novos);
   render();
   avisar(`${qtd} registros restaurados · ${adicionados} gastos adicionados`);
   enviarGastos();
@@ -1461,6 +1277,17 @@ function mudarTema(t) {
   escolherTema(t);
   if (ui.aba === "ajustes") render();
 }
+
+carregarEstado();
+registrarTelas({
+  inicio: () => ["Início", "", telaInicio, "", atualizarRelogio],
+  registrar: () => ["Registrar", cap(dataExtensa(new Date())), telaRegistrar,
+      '<button class="link mudo" data-acao="limpar">Limpar</button><button class="primario" data-acao="salvar">Salvar</button>', atualizarCalculo],
+  registros: () => ["Registros", "Horas do mês", telaRegistros, `<button class="primario" data-acao="gerar">${ROTULO_GERAR}</button>`],
+  ajustes: () => ["Ajustes", "Preferências do app", telaAjustes, ""],
+  gastos: () => ["Gastos", "Para reembolso", () => telaGastos(ui, esc, navegacaoMes(ui)), acoesGastos(ui)],
+  gasto: () => [editorGasto.titulo, "Para reembolso", editorGasto.tela, editorGasto.acoes, () => editorGasto.montar()],
+}, { abrirHoje, enviarGastos, pararRelogio, atualizarFaixaBackup });
 
 // ---------- Eventos ----------
 document.addEventListener("click", (e) => {
@@ -1487,8 +1314,8 @@ document.addEventListener("click", (e) => {
       alvo.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === alvo)));
       atualizarCalculo();
     },
-    salvar: salvarRegistro, excluir: excluirRegistro, limpar: () => { form = formNovo(); render(); },
-    editar: () => { form = formDe(dados.registros[chaveRegistro(alvo.dataset.data, ui.cliente)]); navegar("registrar", { manterForm: true }); },
+    salvar: salvarRegistro, excluir: excluirRegistro, limpar: () => { definirForm(formNovo()); render(); },
+    editar: () => { definirForm(formDe(dados.registros[chaveRegistro(alvo.dataset.data, ui.cliente)])); navegar("registrar", { manterForm: true }); },
     cliente: () => trocarCliente(alvo.dataset.valor),
     "mes-anterior": () => mudarMes(-1), "mes-seguinte": () => mudarMes(1), gerar, comprovante: gerarSoComprovante,
     "novo-gasto": () => abrirGasto(),
@@ -1520,7 +1347,7 @@ document.addEventListener("click", (e) => {
     "novo-no-dia": () => {
       const { cliente, data } = alvo.dataset;
       ui.cliente = cliente; dados.config.cliente = cliente; salvar();
-      form = formNovo(data);
+      definirForm(formNovo(data));
       fecharDialogo(); render();
       avisar(`Novo ponto da ${nomeCliente(cliente)} em ${curta(data)}`);
     },
