@@ -1,7 +1,7 @@
-import { dataDe, SEMANA, MESES, pad } from "./src/nucleo/datas.js";
-import { painelGastos } from "./src/nuvem/sincronizacao.js";
-import { novoId, gastosVisiveis, travado, reais, total, plural, salvarGasto, guardarNotas, lerNota, apagarNotas } from "./src/dados/gastos.js";
-import { relatorio } from "./gastos-relatorio.js";
+import { dataDe, SEMANA, MESES, pad } from "../nucleo/datas.js";
+import { painelGastos } from "../nuvem/sincronizacao.js";
+import { novoId, gastosVisiveis, travado, reais, total, plural, salvarGasto, guardarNotas, lerNota, apagarNotas } from "../dados/gastos.js";
+import { relatorio } from "../relatorios/gastos-pdf.js";
 
 const mesAtual = ui => `${ui.ano}-${pad(ui.mes)}`;
 const aceitos = lista => lista.filter(g => g.situacao !== "r");

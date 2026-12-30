@@ -1,21 +1,21 @@
-import { MAX_BACKUP, ErroBackup, gerarBackup, validarBackup, gravarRestauracao, mesclarGastos } from "./src/dados/backup.js";
-import { CHAVE_GASTOS, lerGastos, gastosVisiveis, travado } from "./src/dados/gastos.js";
-import { sincronizarGastos, pendenciasGastos } from "./src/nuvem/gastos.js";
-import { telaGastos, acoesGastos, formularioGasto, exportarGastos } from "./gastos.js";
-import { conectar, desconectar, estadoPainel, aoMudarPainel, registrarMudancas, enviarFila } from "./src/nuvem/sincronizacao.js";
-import { MIME_XLSM, MIME_XLSX, deBase64 } from "./src/nucleo/arquivos.js";
-import { MESES, SEMANA, pad, semAcento, dataDe, dataBR, horaOk } from "./src/nucleo/datas.js";
+import { MAX_BACKUP, ErroBackup, gerarBackup, validarBackup, gravarRestauracao, mesclarGastos } from "./dados/backup.js";
+import { CHAVE_GASTOS, lerGastos, gastosVisiveis, travado } from "./dados/gastos.js";
+import { sincronizarGastos, pendenciasGastos } from "./nuvem/gastos.js";
+import { telaGastos, acoesGastos, formularioGasto, exportarGastos } from "./telas/gastos.js";
+import { conectar, desconectar, estadoPainel, aoMudarPainel, registrarMudancas, enviarFila } from "./nuvem/sincronizacao.js";
+import { MIME_XLSM, MIME_XLSX, deBase64 } from "./nucleo/arquivos.js";
+import { MESES, SEMANA, pad, semAcento, dataDe, dataBR, horaOk } from "./nucleo/datas.js";
 import {
   minutosDe, batidasNGC, pausaMinutos, periodosVazios, soValidos, minutosTrabalhados, fmtHM, viraDia, periodosDoPonto,
-} from "./src/nucleo/horas.js";
-import { registrosDoMes, registrosDoPeriodo } from "./src/nucleo/registros.js";
-import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./src/planilha/adaptador.js";
-import { ErroGeracao } from "./src/planilha/geracao.js";
+} from "./nucleo/horas.js";
+import { registrosDoMes, registrosDoPeriodo } from "./nucleo/registros.js";
+import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./planilha/adaptador.js";
+import { ErroGeracao } from "./planilha/geracao.js";
 import {
   exportarMes, exportarPeriodo, criarComprovante,
   aplicarAjustes, valorLista, confLista, rotuloPar as rotuloDoPar, listasDe as listasDoModelo,
   opcoesLista as opcoesDoModelo, rotuloOpcao as rotuloDaOpcao, padraoLista as padraoDoModelo,
-} from "./src/planilha/exportacao.js";
+} from "./planilha/exportacao.js";
 
 const CHAVE = "ponto-comau.v1";
 const CHAVE_MODELO = "ponto-comau.modelo";
