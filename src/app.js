@@ -3,21 +3,20 @@ import {
   CHAVE_ATUALIZANDO,
 } from "./dados/armazenamento.js";
 import { gerarBackup, MAX_BACKUP, ErroBackup, validarBackup, mesclarGastos, gravarRestauracao } from "./dados/backup.js";
-import { gastosVisiveis, travado, lerGastos, CHAVE_GASTOS } from "./dados/gastos.js";
+import { lerGastos, gastosVisiveis, CHAVE_GASTOS } from "./dados/gastos.js";
 import {
-  render, ui, salvar, pedirPersistencia, navegar, dados, modelos, nomeCliente, variosClientes, listasDe,
-  campoLista, padraoLista, modoPares, temColunaPausa, clientesComModelo, rotuloOpcao, opcoesLista,
-  guardarModelo, form, validarPeriodos, restaurarDados, carregarEstado, registrarTelas, ROTULO_GERAR,
-  excluirRegistro, definirForm, formNovo, formDe, trocarCliente, NOVO_ITEM,
+  dados, modelos, nomeCliente, ui, variosClientes, listasDe, campoLista, padraoLista, modoPares,
+  temColunaPausa, clientesComModelo, rotuloOpcao, opcoesLista, guardarModelo, form, render, salvar,
+  validarPeriodos, restaurarDados, carregarEstado, registrarTelas, ROTULO_GERAR, navegar, excluirRegistro,
+  definirForm, formNovo, formDe, trocarCliente, NOVO_ITEM,
 } from "./estado.js";
 import { deBase64 } from "./nucleo/arquivos.js";
-import { pad, chaveData, dataExtensa, horaAgora, curta, horaOk } from "./nucleo/datas.js";
+import { dataExtensa, horaAgora, curta, horaOk } from "./nucleo/datas.js";
 import { validarTurno } from "./nucleo/horas.js";
-import { sincronizarGastos, pendenciasGastos } from "./nuvem/gastos.js";
-import { estadoPainel, conectar, desconectar, registrarMudancas, enviarFila, aoMudarPainel } from "./nuvem/sincronizacao.js";
+import { aoMudarPainel, registrarMudancas, enviarFila } from "./nuvem/sincronizacao.js";
 import { analisar, lerPlanilha } from "./planilha/adaptador.js";
 import { confLista, aplicarAjustes } from "./planilha/listas.js";
-import { formularioGasto, telaGastos, acoesGastos, exportarGastos } from "./telas/gastos.js";
+import { enviarGastosAoPainel, telaGastos, acoesGastos, editorGasto, abrirGasto, exportarGastos } from "./telas/gastos.js";
 import { gerar, gerarSoComprovante, abrirPeriodo, gerarPorPeriodo } from "./telas/gerar.js";
 import {
   telaInicio, atualizarRelogio, pararRelogio, marcarAgora, escolherPausaHoje, salvarHoraHoje,
@@ -26,12 +25,15 @@ import {
   confirmarModelo, removerModelo, alternarZerar, escolherModelo, prepararModelos, pedirPlanilhaSeFaltar,
 } from "./telas/modelo.js";
 import {
+  secaoPainel, atualizarPainel, abrirConexao, abrirPrivacidade, desconectarPainel, enviarAgora,
+} from "./telas/painel.js";
+import {
   lerFormulario, telaRegistrar, atualizarCalculo, abrirHoje, salvarRegistro, escolherData,
 } from "./telas/registrar.js";
 import { telaRegistros, atualizarBotaoGerar, mudarMes } from "./telas/registros.js";
-import { abrirDialogo, avisar, fecharDialogo, mostrarErro } from "./ui/dialogos.js";
+import { abrirDialogo, fecharDialogo, mostrarErro, avisar } from "./ui/dialogos.js";
 import {
-  $, esc, baixarArquivos, entregarArquivos, escolherArquivo, cap, navegacaoMes, mascaraHora, completarHora,
+  esc, $, baixarArquivos, entregarArquivos, escolherArquivo, cap, navegacaoMes, mascaraHora, completarHora,
 } from "./ui/dom.js";
 import { temaEscolhido, escolherTema, temaEfetivo, aplicarTema } from "./ui/tema.js";
 
@@ -43,144 +45,6 @@ const ADIAMENTO_BACKUP = 6 * 60 * 60 * 1000; // "Depois": o lembrete volta em 6 
 // No Android, o navegador pode gravar direto numa pasta; se não puder, o arquivo vai para Downloads.
 const ehAndroid = /Android/i.test(navigator.userAgent);
 const temPastaNoAparelho = ehAndroid && !!window.showDirectoryPicker;
-
-// ---------- Gastos ----------
-let editorGasto;
-function abrirGasto(id) {
-  const gasto = id && gastosVisiveis().find(g => g.id === id);
-  if (id && !gasto) return render();
-  const mes = `${ui.ano}-${pad(ui.mes)}`, hoje = chaveData(new Date());
-  editorGasto = formularioGasto(gasto, hoje.startsWith(mes) ? hoje : mes + "-01", {
-    $, esc, abrirDialogo, avisar,
-    voltar(mudou, data) {
-      editorGasto = null;
-      if (data) [ui.ano, ui.mes] = data.split("-").map(Number);
-      if (mudou) { salvar(); pedirPersistencia(); }
-      navegar("gastos");
-    },
-  });
-  navegar("gasto");
-}
-
-function enviarGastos() {
-  return sincronizarGastos(avisar, () => {
-    if (ui.aba === "gastos") render();
-    if (editorGasto?.id && !editorGasto.bloqueado) {
-      const atual = gastosVisiveis().find(g => g.id === editorGasto.id);
-      if (atual && travado(atual)) {
-        editorGasto.fechar();
-        avisar("O painel bloqueou o gasto. Confira a situação na lista.");
-      }
-    }
-    atualizarPainel();
-  });
-}
-
-// ---------- Aviso de privacidade (LGPD) ----------
-// Texto genérico: o nome da empresa e o contato ficam com o responsável, nunca no código público.
-const AVISO_PRIVACIDADE = `
-  <h3>Sem conexão com o painel</h3>
-  <p>Seus pontos, planilhas, gastos, notas e backups ficam só neste aparelho. O app não envia nada para a internet.</p>
-  <h3>Ao conectar ao painel da empresa</h3>
-  <p><b>O que é enviado:</b> a data, os horários, as pausas, as observações e as opções de cada ponto, e os modelos de planilha importados neste aparelho (com os dados que já estiverem neles, como nome, função e cliente).</p>
-  <p>Os gastos lançados e as fotos e PDFs das notas também vão para o painel, para conferência e reembolso.</p>
-  <p><b>Para quê:</b> para a empresa que forneceu a sua chave conferir suas horas e gerar suas planilhas e comprovantes.</p>
-  <p><b>Quem trata os dados:</b> a empresa que forneceu a chave é a responsável (controladora). Os dados ficam guardados em servidor no Brasil, contratado por ela. Só os administradores do painel, com senha e código de verificação, têm acesso. O painel só lê os pontos: quem altera é você, pelo app.</p>
-  <p><b>Por quanto tempo:</b> enquanto você estiver conectado e, depois, pelo prazo que a empresa precisar guardar os registros de jornada pela lei.</p>
-  <p><b>Seus direitos:</b> você pode pedir à empresa acesso, correção ou exclusão dos seus dados e informações sobre o uso deles. Fale com o seu responsável.</p>
-  <p><b>Para parar:</b> toque em <i>Desconectar deste celular</i>, em Ajustes. Os envios param na hora, e o que já foi enviado continua com a empresa.</p>`;
-
-function abrirPrivacidade() {
-  abrirDialogo(`<div class="folha aviso-privacidade">
-    <h2>Aviso de privacidade</h2>
-    ${AVISO_PRIVACIDADE}
-    <div class="pilha"><button type="button" class="secundario" data-acao="fechar">Fechar</button></div>
-  </div>`);
-}
-
-// ---------- Ajustes: painel da empresa ----------
-function secaoPainel() {
-  const { conectado, nome, ultimo_envio, pendentes: pontos, enviando, mensagem } = estadoPainel();
-  const pendentes = pontos + pendenciasGastos();
-  if (!conectado) return `<div class="linha empilhada">
-    <span class="lbl">${esc(mensagem || "Envie seus pontos automaticamente para o painel da empresa. Peça a sua chave ao responsável.")}</span>
-    <button class="link" data-acao="conectar-painel">${mensagem ? "Conectar com nova chave" : "Conectar ao painel"}</button>
-  </div>
-  <button class="link" data-acao="privacidade">Aviso de privacidade</button>`;
-  const ultimo = ultimo_envio ? "Último envio: " + new Date(ultimo_envio).toLocaleString("pt-BR") : "Nenhum envio ainda";
-  return `<div class="linha alta">
-    <div class="cresce pilha-v">
-      <span class="lbl-forte">Conectado como ${esc(nome)}</span>
-      <span class="dica">${ultimo}</span>
-      ${pendentes ? `<span class="dica">${pendentes === 1 ? "1 alteração" : pendentes + " alterações"} aguardando envio</span>` : ""}
-      ${mensagem ? `<span class="dica" style="color:var(--perigo)">${esc(mensagem)}</span>` : ""}
-    </div>
-    <button class="link" data-acao="enviar-painel" ${enviando ? "disabled" : ""}>${enviando ? "Enviando…" : "Enviar agora"}</button>
-  </div>
-  <button class="link" data-acao="privacidade">Aviso de privacidade</button>
-  <button class="link perigo" data-acao="desconectar-painel">Desconectar deste celular</button>`;
-}
-
-function atualizarPainel() {
-  const el = $("#painel-empresa");
-  if (el) el.innerHTML = secaoPainel();
-}
-
-function abrirConexao() {
-  abrirDialogo(`<form class="folha" id="conexao-painel">
-    <h2>Conectar ao painel</h2>
-    <p class="sub-folha">Ao conectar, seus pontos, modelos de planilha, gastos e notas (fotos e PDFs) passam a ser enviados ao painel da empresa. Seus dados continuam também neste aparelho.</p>
-    <details class="aviso-privacidade"><summary>Ler o aviso de privacidade completo</summary>${AVISO_PRIVACIDADE}</details>
-    <label class="lbl-forte" for="chave-painel">Chave do painel</label>
-    <input class="campo-texto" id="chave-painel" autocapitalize="characters" autocomplete="off" spellcheck="false" autocorrect="off" required>
-    <label class="linha"><input type="checkbox" required><span class="lbl cresce">Li o aviso de privacidade e autorizo o envio ao painel.</span></label>
-    <p class="dica" role="alert" style="color:var(--perigo)"></p>
-    <div class="pilha">
-      <button type="submit" class="primario">Conectar ao painel</button>
-      <button type="button" class="secundario" data-acao="fechar">Cancelar</button>
-    </div>
-  </form>`);
-  const formulario = $("#conexao-painel"), campo = $("#chave-painel");
-  const controle = new AbortController();
-  $("#dialogo").addEventListener("close", () => {
-    campo.value = "";
-    controle.abort();
-  }, { once: true });
-  formulario.onsubmit = async (e) => {
-    e.preventDefault();
-    const botao = formulario.querySelector("button"), erro = formulario.querySelector("[role=alert]");
-    if (botao.disabled) return;
-    botao.disabled = true;
-    botao.textContent = "Conectando…";
-    erro.textContent = "";
-    try {
-      const pedido = conectar(campo.value, dados, modelos, controle.signal);
-      campo.value = "";
-      await pedido;
-      fecharDialogo();
-      avisar("Conectado ao painel");
-      enviarGastos();
-    } catch (e) {
-      erro.textContent = e instanceof DOMException ? "Confira a permissão de armazenamento do aparelho." : e.message;
-      botao.disabled = false;
-      botao.textContent = "Conectar ao painel";
-    }
-  };
-}
-
-function desconectarPainel() {
-  if (!confirm("Desconectar deste celular e parar os envios ao painel? Os pontos e as planilhas continuarão neste aparelho.")) return;
-  try { desconectar(); }
-  catch { mostrarErro("Não foi possível apagar a conexão", "Confira a permissão de armazenamento do aparelho."); }
-}
-
-async function enviarAgora() {
-  registrarMudancas(dados, modelos);
-  await Promise.all([enviarFila(), enviarGastos()]);
-  const estado = estadoPainel();
-  if (estado.conectado && !estado.pendentes && pendenciasGastos() === 0 && !gastosVisiveis().some(g => g.invalido || g.trava))
-    avisar("Tudo enviado ao painel");
-}
 
 // ---------- Tela: Ajustes ----------
 function telaAjustes() {
@@ -570,6 +434,8 @@ async function restaurarBackup() {
   enviarGastos();
 }
 
+const enviarGastos = () => enviarGastosAoPainel(atualizarPainel);
+
 function mudarTema(t) {
   escolherTema(t);
   if (ui.aba === "ajustes") render();
@@ -628,10 +494,10 @@ document.addEventListener("click", (e) => {
     "remover-item": () => removerItem(alvo.dataset.col, alvo.dataset.valor),
     "confirmar-modelo": confirmarModelo,
     "remover-modelo": () => removerModelo(alvo.dataset.id),
-    "conectar-painel": abrirConexao,
+    "conectar-painel": () => abrirConexao(enviarGastos),
     privacidade: abrirPrivacidade,
     "desconectar-painel": desconectarPainel,
-    "enviar-painel": enviarAgora,
+    "enviar-painel": () => enviarAgora(enviarGastos),
     "i-zerar": () => alternarZerar(alvo),
     "zerar-vazios": () => { const m = modelos[ui.cliente]; if (!m) return; m.zerarVazios = !m.zerarVazios; try { guardarModelo(ui.cliente, m); } catch { /* segue */ } render(); },
     modelo: () => { fecharDialogo(); escolherModelo(alvo.dataset.id || null); }, backup: () => { if (usaPasta() && !dados.config.pastaBackup) guiaBackup(); else fazerBackup(); }, "backup-guia": () => fazerBackup(), "backup-trocar-pasta": () => fazerBackup({ trocarPasta: true }), restaurar: () => { fecharDialogo(); restaurarBackup(); }, fechar: fecharDialogo,

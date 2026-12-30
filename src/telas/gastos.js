@@ -1,7 +1,13 @@
-import { dataDe, SEMANA, MESES, pad } from "../nucleo/datas.js";
+import {
+  gastosVisiveis, plural, reais, total, novoId, travado, lerNota, salvarGasto, guardarNotas, apagarNotas,
+} from "../dados/gastos.js";
+import { render, ui, salvar, pedirPersistencia, navegar } from "../estado.js";
+import { pad, dataDe, SEMANA, MESES, chaveData } from "../nucleo/datas.js";
+import { sincronizarGastos } from "../nuvem/gastos.js";
 import { painelGastos } from "../nuvem/sincronizacao.js";
-import { novoId, gastosVisiveis, travado, reais, total, plural, salvarGasto, guardarNotas, lerNota, apagarNotas } from "../dados/gastos.js";
 import { relatorio } from "../relatorios/gastos-pdf.js";
+import { abrirDialogo, avisar } from "../ui/dialogos.js";
+import { $, esc } from "../ui/dom.js";
 
 const mesAtual = ui => `${ui.ano}-${pad(ui.mes)}`;
 const aceitos = lista => lista.filter(g => g.situacao !== "r");
@@ -284,4 +290,36 @@ export function exportarGastos(ui, { $, esc, abrirDialogo, fecharDialogo, avisar
       avisar(e.message === "Comprovante ausente" ? "Um comprovante não está mais no aparelho." : "Não foi possível gerar o relatório.");
     }
   };
+}
+
+// ---------- Gastos ----------
+export let editorGasto;
+export function abrirGasto(id) {
+  const gasto = id && gastosVisiveis().find(g => g.id === id);
+  if (id && !gasto) return render();
+  const mes = `${ui.ano}-${pad(ui.mes)}`, hoje = chaveData(new Date());
+  editorGasto = formularioGasto(gasto, hoje.startsWith(mes) ? hoje : mes + "-01", {
+    $, esc, abrirDialogo, avisar,
+    voltar(mudou, data) {
+      editorGasto = null;
+      if (data) [ui.ano, ui.mes] = data.split("-").map(Number);
+      if (mudou) { salvar(); pedirPersistencia(); }
+      navegar("gastos");
+    },
+  });
+  navegar("gasto");
+}
+
+export function enviarGastosAoPainel(atualizarPainel) {
+  return sincronizarGastos(avisar, () => {
+    if (ui.aba === "gastos") render();
+    if (editorGasto?.id && !editorGasto.bloqueado) {
+      const atual = gastosVisiveis().find(g => g.id === editorGasto.id);
+      if (atual && travado(atual)) {
+        editorGasto.fechar();
+        avisar("O painel bloqueou o gasto. Confira a situação na lista.");
+      }
+    }
+    atualizarPainel();
+  });
 }
