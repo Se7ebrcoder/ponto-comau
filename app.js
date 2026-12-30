@@ -9,13 +9,13 @@ import {
   minutosDe, batidasNGC, pausaMinutos, periodosVazios, soValidos, minutosTrabalhados, fmtHM, viraDia, periodosDoPonto,
 } from "./src/nucleo/horas.js";
 import { registrosDoMes, registrosDoPeriodo } from "./src/nucleo/registros.js";
-import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./adaptador.js";
-import { ErroGeracao } from "./geracao.js";
+import { lerPlanilha, analisar, conferirTamanho, ErroAdaptador, VERSAO_ADAPTADOR } from "./src/planilha/adaptador.js";
+import { ErroGeracao } from "./src/planilha/geracao.js";
 import {
   exportarMes, exportarPeriodo, criarComprovante,
   aplicarAjustes, valorLista, confLista, rotuloPar as rotuloDoPar, listasDe as listasDoModelo,
   opcoesLista as opcoesDoModelo, rotuloOpcao as rotuloDaOpcao, padraoLista as padraoDoModelo,
-} from "./exportacao.js";
+} from "./src/planilha/exportacao.js";
 
 const CHAVE = "ponto-comau.v1";
 const CHAVE_MODELO = "ponto-comau.modelo";

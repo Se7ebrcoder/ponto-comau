@@ -1,9 +1,9 @@
 // Geração no navegador. O modelo tem o formato usado na importação do app.
 // registros pode ser o mapa salvo ou um array. O mês vai de 1 a 12 e as datas são AAAA-MM-DD.
-import { MIME_XLSM, MIME_XLSX, deBase64 } from "./src/nucleo/arquivos.js";
-import { MESES, SEMANA, pad, semAcento, dataDe, dataBR } from "./src/nucleo/datas.js";
-import { pausaDe, soValidos, minutosTrabalhados, fmtHM, viraDia, periodosDoPonto } from "./src/nucleo/horas.js";
-import { doCliente, registrosDoMes, registrosDoPeriodo } from "./src/nucleo/registros.js";
+import { MIME_XLSM, MIME_XLSX, deBase64 } from "../nucleo/arquivos.js";
+import { MESES, SEMANA, pad, semAcento, dataDe, dataBR } from "../nucleo/datas.js";
+import { pausaDe, soValidos, minutosTrabalhados, fmtHM, viraDia, periodosDoPonto } from "../nucleo/horas.js";
+import { doCliente, registrosDoMes, registrosDoPeriodo } from "../nucleo/registros.js";
 import { conferirColunas } from "./adaptador.js";
 import { gerarComPerfil, nomeGerado, ErroGeracao } from "./geracao.js";
 import { desenharComprovante } from "./comprovante.js";
