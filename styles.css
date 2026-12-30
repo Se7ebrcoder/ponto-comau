@@ -287,3 +287,10 @@ body:has(.etiqueta-teste) .app { padding-top: calc(env(safe-area-inset-top) + 24
 .par-hoje .hora-caixa { width: 5ch; }
 .par-hoje .hora, .par-hoje .hora-exemplo { font-size: 19px; text-align: center; }
 .par-hoje .hora-exemplo { grid-template-columns: 1fr auto 1fr; }
+/* Aviso de privacidade */
+.aviso-privacidade h3 { margin: 16px 0 4px; font-size: 15px; }
+.aviso-privacidade p { margin: 0 0 8px; font-size: 14px; line-height: 1.45; color: var(--mudo); }
+.aviso-privacidade p b { color: var(--texto); font-weight: 600; }
+details.aviso-privacidade { margin: 4px 0 12px; }
+details.aviso-privacidade summary { cursor: pointer; color: var(--destaque); font-weight: 600; font-size: 15px; min-height: 44px; display: flex; align-items: center; }
+.folha.aviso-privacidade { max-height: 80vh; overflow-y: auto; }

@@ -1137,13 +1137,35 @@ function escolherArquivo(aceita) {
   });
 }
 
+// ---------- Aviso de privacidade (LGPD) ----------
+// Texto genérico: o nome da empresa e o contato ficam com o responsável, nunca no código público.
+const AVISO_PRIVACIDADE = `
+  <h3>Sem conexão com o painel</h3>
+  <p>Seus pontos, planilhas e backups ficam só neste aparelho. O app não envia nada para a internet.</p>
+  <h3>Ao conectar ao painel da empresa</h3>
+  <p><b>O que é enviado:</b> a data, os horários, as pausas, as observações e as opções de cada ponto, e os modelos de planilha importados neste aparelho (com os dados que já estiverem neles, como nome, função e cliente).</p>
+  <p><b>Para quê:</b> para a empresa que forneceu a sua chave conferir suas horas e gerar suas planilhas e comprovantes.</p>
+  <p><b>Quem trata os dados:</b> a empresa que forneceu a chave é a responsável (controladora). Os dados ficam guardados em servidor no Brasil, contratado por ela. Só os administradores do painel, com senha e código de verificação, têm acesso. O painel só lê os pontos: quem altera é você, pelo app.</p>
+  <p><b>Por quanto tempo:</b> enquanto você estiver conectado e, depois, pelo prazo que a empresa precisar guardar os registros de jornada pela lei.</p>
+  <p><b>Seus direitos:</b> você pode pedir à empresa acesso, correção ou exclusão dos seus dados e informações sobre o uso deles. Fale com o seu responsável.</p>
+  <p><b>Para parar:</b> toque em <i>Desconectar deste celular</i>, em Ajustes. Os envios param na hora, e o que já foi enviado continua com a empresa.</p>`;
+
+function abrirPrivacidade() {
+  abrirDialogo(`<div class="folha aviso-privacidade">
+    <h2>Aviso de privacidade</h2>
+    ${AVISO_PRIVACIDADE}
+    <div class="pilha"><button type="button" class="secundario" data-acao="fechar">Fechar</button></div>
+  </div>`);
+}
+
 // ---------- Ajustes: painel da empresa ----------
 function secaoPainel() {
   const { conectado, nome, ultimo_envio, pendentes, enviando, mensagem } = estadoPainel();
   if (!conectado) return `<div class="linha empilhada">
     <span class="lbl">${esc(mensagem || "Envie seus pontos automaticamente para o painel da empresa. Peça a sua chave ao responsável.")}</span>
     <button class="link" data-acao="conectar-painel">${mensagem ? "Conectar com nova chave" : "Conectar ao painel"}</button>
-  </div>`;
+  </div>
+  <button class="link" data-acao="privacidade">Aviso de privacidade</button>`;
   const ultimo = ultimo_envio ? "Último envio: " + new Date(ultimo_envio).toLocaleString("pt-BR") : "Nenhum envio ainda";
   return `<div class="linha alta">
     <div class="cresce pilha-v">
@@ -1154,6 +1176,7 @@ function secaoPainel() {
     </div>
     <button class="link" data-acao="enviar-painel" ${enviando ? "disabled" : ""}>${enviando ? "Enviando…" : "Enviar agora"}</button>
   </div>
+  <button class="link" data-acao="privacidade">Aviso de privacidade</button>
   <button class="link perigo" data-acao="desconectar-painel">Desconectar deste celular</button>`;
 }
 
@@ -1166,9 +1189,10 @@ function abrirConexao() {
   abrirDialogo(`<form class="folha" id="conexao-painel">
     <h2>Conectar ao painel</h2>
     <p class="sub-folha">Ao conectar, seus pontos e os modelos de planilha importados neste aparelho passam a ser enviados ao painel da empresa, que poderá gerar suas planilhas e comprovantes. Seus dados continuam também neste aparelho.</p>
+    <details class="aviso-privacidade"><summary>Ler o aviso de privacidade completo</summary>${AVISO_PRIVACIDADE}</details>
     <label class="lbl-forte" for="chave-painel">Chave do painel</label>
     <input class="campo-texto" id="chave-painel" autocapitalize="characters" autocomplete="off" spellcheck="false" autocorrect="off" required>
-    <label class="linha"><input type="checkbox" required><span class="lbl cresce">Li o aviso e autorizo o envio ao painel.</span></label>
+    <label class="linha"><input type="checkbox" required><span class="lbl cresce">Li o aviso de privacidade e autorizo o envio ao painel.</span></label>
     <p class="dica" role="alert" style="color:var(--perigo)"></p>
     <div class="pilha">
       <button type="submit" class="primario">Conectar ao painel</button>
@@ -1679,6 +1703,7 @@ document.addEventListener("click", (e) => {
     "confirmar-modelo": confirmarModelo,
     "remover-modelo": () => removerModelo(alvo.dataset.id),
     "conectar-painel": abrirConexao,
+    privacidade: abrirPrivacidade,
     "desconectar-painel": desconectarPainel,
     "enviar-painel": enviarAgora,
     "i-zerar": () => { const v = alvo.getAttribute("aria-checked") !== "true"; alvo.setAttribute("aria-checked", String(v)); if (importacao) importacao.zerar = v; },
