@@ -64,9 +64,9 @@ h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 [data-tela="inicio"] .faixa { margin-top: 12px; }
 [data-tela="inicio"] .abas { background: var(--folha); }
 [data-tela="inicio"] ~ #aviso { bottom: auto; top: 30dvh; }
-.inicio { flex: 1 0 auto; display: flex; flex-direction: column; padding-top: 18px; }
+.inicio { flex: 1 0 auto; display: flex; flex-direction: column; padding-top: 18px; overflow-x: clip; }
 /* O relógio cede espaço aos avisos, aos clientes e aos pares adicionais. */
-.mostrador { flex: 1 0 144px; display: grid; justify-items: center; align-items: end; container-type: size; overflow: clip; }
+.mostrador { flex: 1 0 144px; display: grid; justify-items: center; align-items: end; container-type: size; }
 .mostrador .relogio-robo { --rr-tamanho: min(76vw, 37dvh, 330px); max-width: 100cqh; margin: 0; }
 .relogio { text-align: center; padding: 14px 0 20px; }
 .relogio time { display: block; font-size: 44px; font-weight: 300; letter-spacing: -.03em; line-height: 1.1; font-variant-numeric: tabular-nums; }
