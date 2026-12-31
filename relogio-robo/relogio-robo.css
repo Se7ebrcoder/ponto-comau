@@ -1,0 +1,33 @@
+/* Relógio com robô. Mude o tamanho com --rr-tamanho; as cores são estas variáveis. */
+.relogio-robo{
+  --rr-tamanho:300px;
+  --rr-texto:#f1f4f9; --rr-apagado:#98a3b5; --rr-marca:rgba(210,225,255,.22); --rr-azul:#8ebcff; --rr-laranja:#f47b20;
+  --rr-luz:radial-gradient(closest-side,rgba(62,128,240,0.62) 46%,rgba(62,128,240,0.42) 54%,rgba(62,128,240,0.25) 65%,rgba(62,128,240,0.105) 79%,rgba(62,128,240,0.03) 91%,rgba(62,128,240,0) 100%);
+  position:relative;isolation:isolate;width:var(--rr-tamanho);max-width:100%;margin:0 auto;color:var(--rr-texto);text-align:center;font-family:'Manrope','Segoe UI',system-ui,sans-serif
+}
+:root[data-theme="light"] .relogio-robo:not([data-tema="escuro"]),.relogio-robo[data-tema="claro"]{
+  --rr-texto:#0f1726; --rr-apagado:#556074; --rr-marca:rgba(15,30,60,.26); --rr-azul:#1f5fc4; --rr-laranja:#f07414;
+  --rr-luz:radial-gradient(closest-side,rgba(74,140,245,0.434) 46%,rgba(74,140,245,0.294) 54%,rgba(74,140,245,0.175) 65%,rgba(74,140,245,0.073) 79%,rgba(74,140,245,0.021) 91%,rgba(74,140,245,0.0) 100%)
+}
+.rr-dial{position:relative;width:100%;aspect-ratio:1}
+.rr-luz{position:absolute;inset:-34%;z-index:-1;border-radius:50%;pointer-events:none;opacity:.26;background:var(--rr-luz);will-change:opacity}
+.rr-marcas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.rr-marcas line{stroke:var(--rr-marca);stroke-width:.6;stroke-linecap:round}
+.rr-marcas line.h{stroke-width:1}
+.rr-marcas line.azul{stroke:var(--rr-azul)}
+.rr-marcas line.agora{stroke:var(--rr-laranja);stroke-width:1.5}
+.rr-robo,.rr-botao{position:absolute;inset:9%;border-radius:50%}
+.rr-robo{overflow:hidden}
+.rr-robo[hidden]{display:none}
+.rr-robo img,.rr-robo svg{position:absolute;display:block;max-width:none;margin:0}
+.rr-robo .rr-base{left:0;top:0;width:100%;height:100%}
+.rr-robo [data-g]{transform-origin:0 0;will-change:transform}
+.rr-robo .led{fill:#5b6a7f}
+.rr-robo.on .led{fill:#3fd07f}
+.rr-robo.on .l1{fill:#ffb04d}
+.rr-robo.pisca .l2{fill:#5b6a7f}
+.rr-botao{border:0;padding:0;background:transparent;cursor:pointer}
+.rr-botao:focus-visible{outline:2px solid var(--rr-azul);outline-offset:3px}
+.rr-hora{padding-top:calc(var(--rr-tamanho)*.05)}
+.rr-hora b{display:block;font-size:calc(var(--rr-tamanho)*.15);font-weight:300;letter-spacing:-.03em;line-height:1.1;font-variant-numeric:tabular-nums}
+.rr-hora span{display:block;margin-top:.2em;font-size:clamp(14px,calc(var(--rr-tamanho)*.03),18px);font-weight:500;color:var(--rr-apagado)}

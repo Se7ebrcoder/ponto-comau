@@ -58,11 +58,8 @@ export function telaInicio() {
       <div class="par-hoje"><dt>${esc(rotuloPar(i))}</dt><dd>${campoHora(`h-p${i}-0`, de || "", `${rotuloPar(i)}: de`)}</dd><dd>${campoHora(`h-p${i}-1`, ate || "", `${rotuloPar(i)}: até`)}</dd></div>`).join("")
     : campo("Início", "h-inicio", f.inicio) + campo("Fim", "h-fim", f.fim);
   return `<section class="inicio" aria-label="Início" data-data="${f.data}">
-    <div class="mostrador" aria-hidden="true">
-      <div class="disco">
-        <svg viewBox="0 0 100 100"></svg>
-        <img src="icons/logo.jpg" alt="">
-      </div>
+    <div class="mostrador">
+      <div class="relogio-robo" data-hora="nao"></div>
     </div>
     <div class="relogio" aria-live="off">
       <time id="hora-atual"></time>
@@ -93,12 +90,8 @@ export function atualizarRelogio() {
   if (ui.aba !== "inicio" || document.hidden) return;
   const agora = new Date();
   if ($(".inicio").dataset.data !== chaveData(agora)) return render();
-  const minuto = agora.getMinutes();
-  const hora = Math.floor((agora.getHours() % 12) * 5 + minuto / 12);
-  $(".disco svg").innerHTML = Array.from({ length: 60 }, (_, i) => {
-    const classe = i === hora ? "ponteiro" : i <= minuto ? "passou" : "";
-    return `<line class="${classe}" x1="50" x2="50" y1="1.2" y2="${i % 5 ? 4 : 5.5}" transform="rotate(${i * 6} 50 50)"/>`;
-  }).join("");
+  // Relógio com o robô (relogio-robo/): cria o desenho na tela recém-montada; ele mesmo marca os minutos.
+  window.RelogioRobo?.iniciar();
   $("#hora-atual").textContent = horaAgora(agora);
   const situacao = $(".situacao");
   const entrada = situacao.dataset.entrada;

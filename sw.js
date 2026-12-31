@@ -1,6 +1,6 @@
 // Guarda os arquivos do app no aparelho para funcionar sem internet.
 // Ao publicar uma nova versão, aumente VERSAO para os aparelhos baixarem os arquivos novos.
-const VERSAO = "ponto-v45";
+const VERSAO = "ponto-v46";
 const PREFIXO = "automisa:" + self.registration.scope + ":";
 const CACHE = PREFIXO + VERSAO;
 const ARQUIVOS = [
@@ -16,6 +16,9 @@ const ARQUIVOS = [
   "src/telas/modelo.js", "src/telas/gerar.js", "src/telas/ajustes.js", "src/telas/painel.js", "src/telas/backup.js",
   "vendor/jszip.min.js", "fonts/manrope-latin-wght-normal.woff2",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/logo.jpg",
+  "relogio-robo/relogio-robo.css", "relogio-robo/relogio-robo.js", "relogio-robo/robo/base.jpg", "relogio-robo/robo/traseira.webp",
+  "relogio-robo/robo/motor.webp", "relogio-robo/robo/antebraco.webp", "relogio-robo/robo/frente.webp", "relogio-robo/robo/garra.webp",
+  "relogio-robo/robo/dedo1.webp", "relogio-robo/robo/dedo2.webp",
 ];
 
 self.addEventListener("install", (e) => {

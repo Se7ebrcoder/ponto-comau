@@ -66,13 +66,8 @@ h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 [data-tela="inicio"] ~ #aviso { bottom: auto; top: 30dvh; }
 .inicio { flex: 1 0 auto; display: flex; flex-direction: column; padding-top: 18px; }
 /* O relógio cede espaço aos avisos, aos clientes e aos pares adicionais. */
-.mostrador { flex: 1 0 144px; display: grid; justify-items: center; align-items: end; container-type: size; }
-.disco { position: relative; width: min(76vw, 37dvh, 330px); aspect-ratio: 1; max-width: 100cqh; }
-.disco svg { position: absolute; inset: 0; width: 100%; height: 100%; stroke: var(--borda-forte); stroke-width: .6; }
-.disco line:nth-child(5n+1) { stroke-width: 1; }
-.disco .passou { stroke: var(--azul); }
-.disco line.ponteiro { stroke: var(--primaria); stroke-width: 1.5; }
-.disco img { position: absolute; inset: 9%; width: 82%; height: 82%; border-radius: 50%; }
+.mostrador { flex: 1 0 144px; display: grid; justify-items: center; align-items: end; container-type: size; overflow: clip; }
+.mostrador .relogio-robo { --rr-tamanho: min(76vw, 37dvh, 330px); max-width: 100cqh; margin: 0; }
 .relogio { text-align: center; padding: 14px 0 20px; }
 .relogio time { display: block; font-size: 44px; font-weight: 300; letter-spacing: -.03em; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .relogio span { font-size: 14px; font-weight: 500; color: var(--mudo); }
